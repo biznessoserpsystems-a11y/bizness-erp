@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmContext';
+import { useToast } from '../context/ToastContext';
 
 const TYPES = ['asset', 'liability', 'equity', 'revenue', 'expense'];
 const MAPPING_KEYS = [
@@ -21,7 +24,24 @@ export default function ChartOfAccounts() {
   const [mappings, setMappings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState(null);
   const [settingUp, setSettingUp] = useState(false);
+  const { hasPermission } = useAuth();
+  const confirm = useConfirm();
+  const { showToast } = useToast();
+  const canDelete = hasPermission('accounting.coa.delete');
+
+  async function handleDelete(account) {
+    const ok = await confirm(`Delete account ${account.account_code} — ${account.account_name}? This only works if it has never been used. Otherwise deactivate it instead.`, { danger: true, confirmLabel: 'Delete account' });
+    if (!ok) return;
+    try {
+      await api.delete(`/chart-of-accounts/${account.id}`);
+      showToast('Account deleted.', 'success');
+      load();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to delete account', 'error');
+    }
+  }
 
   function load() {
     setLoading(true);
@@ -71,7 +91,7 @@ export default function ChartOfAccounts() {
           </div>
           {loading ? <p>Loading...</p> : (
             <table>
-              <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Subtype</th><th>Normal balance</th><th>Status</th></tr></thead>
+              <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Subtype</th><th>Normal balance</th><th>Status</th><th></th></tr></thead>
               <tbody>
                 {accounts.map((a) => (
                   <tr key={a.id}>
@@ -81,10 +101,14 @@ export default function ChartOfAccounts() {
                     <td>{a.account_subtype || '—'}</td>
                     <td style={{ textTransform: 'capitalize' }}>{a.normal_balance}</td>
                     <td><span className={`badge ${a.is_active ? 'badge-success' : 'badge-danger'}`}>{a.is_active ? 'Active' : 'Inactive'}</span></td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <button className="btn btn-secondary btn-sm" onClick={() => setEditing(a)}>Edit</button>
+                      {canDelete && !a.is_system_account && <> <button className="btn btn-danger btn-sm" onClick={() => handleDelete(a)}>Delete</button></>}
+                    </td>
                   </tr>
                 ))}
                 {accounts.length === 0 && (
-                  <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                  <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>
                     No accounts yet. Click "Set up defaults" for a standard chart of accounts, or add your own.
                   </td></tr>
                 )}
@@ -127,15 +151,28 @@ export default function ChartOfAccounts() {
         </div>
       )}
 
-      {showModal && (
-        <AccountModal onClose={() => setShowModal(false)} onSaved={() => { setShowModal(false); load(); }} accounts={accounts} />
+      {(showModal || editing) && (
+        <AccountModal
+          existing={editing}
+          onClose={() => { setShowModal(false); setEditing(null); }}
+          onSaved={() => { setShowModal(false); setEditing(null); load(); }}
+          accounts={accounts}
+        />
       )}
     </DashboardLayout>
   );
 }
 
-function AccountModal({ accounts, onClose, onSaved }) {
-  const [form, setForm] = useState({ accountCode: '', accountName: '', accountType: 'asset', accountSubtype: '', parentAccountId: '', description: '' });
+function AccountModal({ accounts, existing, onClose, onSaved }) {
+  const [form, setForm] = useState({
+    accountCode: existing?.account_code || '',
+    accountName: existing?.account_name || '',
+    accountType: existing?.account_type || 'asset',
+    accountSubtype: existing?.account_subtype || '',
+    parentAccountId: existing?.parent_account_id || '',
+    description: existing?.description || '',
+    isActive: existing ? existing.is_active !== false : true,
+  });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -148,10 +185,15 @@ function AccountModal({ accounts, onClose, onSaved }) {
     setError('');
     setSubmitting(true);
     try {
-      await api.post('/chart-of-accounts', form);
+      if (existing) {
+        await api.patch(`/chart-of-accounts/${existing.id}`, { ...form, parentAccountId: form.parentAccountId || null });
+      } else {
+        const { isActive, ...createBody } = form;
+        await api.post('/chart-of-accounts', createBody);
+      }
       onSaved();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to create account');
+      setError(err.response?.data?.error || (existing ? 'Failed to update account' : 'Failed to create account'));
     } finally {
       setSubmitting(false);
     }
@@ -160,12 +202,12 @@ function AccountModal({ accounts, onClose, onSaved }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>Add account</h2>
+        <h2>{existing ? `Edit account ${existing.account_code}` : 'Add account'}</h2>
         {error && <div className="error-banner">{error}</div>}
         <form onSubmit={handleSubmit}>
           <div className="form-group">
             <label>Account code</label>
-            <input value={form.accountCode} onChange={update('accountCode')} placeholder="e.g. 6050" required />
+            <input value={form.accountCode} onChange={update('accountCode')} placeholder="e.g. 6050" required disabled={existing?.is_system_account} />
           </div>
           <div className="form-group">
             <label>Account name</label>
@@ -173,7 +215,7 @@ function AccountModal({ accounts, onClose, onSaved }) {
           </div>
           <div className="form-group">
             <label>Type</label>
-            <select value={form.accountType} onChange={update('accountType')}>
+            <select value={form.accountType} onChange={update('accountType')} disabled={existing?.is_system_account}>
               {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
           </div>
@@ -185,9 +227,18 @@ function AccountModal({ accounts, onClose, onSaved }) {
             <label>Parent account (optional)</label>
             <select value={form.parentAccountId} onChange={update('parentAccountId')}>
               <option value="">None</option>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
+              {accounts.filter((a) => a.id !== existing?.id).map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
             </select>
           </div>
+          <div className="form-group">
+            <label>Description (optional)</label>
+            <input value={form.description} onChange={update('description')} />
+          </div>
+          {existing && (
+            <div className="form-group">
+              <label><input type="checkbox" checked={form.isActive} onChange={(e) => setForm((f) => ({ ...f, isActive: e.target.checked }))} style={{ width: 'auto', marginRight: 8 }} />Active</label>
+            </div>
+          )}
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
             <button type="submit" className="btn btn-primary" style={{ width: 'auto' }} disabled={submitting}>
