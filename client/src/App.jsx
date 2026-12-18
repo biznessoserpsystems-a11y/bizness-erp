@@ -38,6 +38,7 @@ import Payments from './pages/Payments';
 import Returns from './pages/Returns';
 import SalesReports from './pages/SalesReports';
 import ChartOfAccounts from './pages/ChartOfAccounts';
+import OpeningBalances from './pages/OpeningBalances';
 import CurrencySettings from './pages/CurrencySettings';
 import JournalEntries from './pages/JournalEntries';
 import GeneralLedger from './pages/GeneralLedger';
@@ -270,6 +271,10 @@ export default function App() {
       <Route
         path="/accounting/chart-of-accounts"
         element={<ProtectedRoute requirePermission="accounting.coa.manage"><ChartOfAccounts /></ProtectedRoute>}
+      />
+      <Route
+        path="/accounting/opening-balances"
+        element={<ProtectedRoute requirePermission="accounting.coa.manage"><OpeningBalances /></ProtectedRoute>}
       />
       <Route
         path="/accounting/currencies"

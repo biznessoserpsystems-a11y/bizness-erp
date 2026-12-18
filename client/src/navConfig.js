@@ -31,6 +31,7 @@ export const NAV = [
     items: [
       { label: 'Workspace', to: '/accounting/workspace', enabled: true, permission: 'accounting.ledger.view' },
       { label: 'Chart of Accounts', to: '/accounting/chart-of-accounts', enabled: true, permission: 'accounting.coa.manage' },
+      { label: 'Opening Balances', to: '/accounting/opening-balances', enabled: true, permission: 'accounting.coa.manage' },
       { label: 'Journal Entries', to: '/accounting/journal', enabled: true, permission: 'accounting.journal.manage' },
       { label: 'General Ledger', to: '/accounting/ledger', enabled: true, permission: 'accounting.ledger.view' },
       { label: 'Banking', to: '/accounting/banking', enabled: true, permission: 'accounting.banking.manage' },
