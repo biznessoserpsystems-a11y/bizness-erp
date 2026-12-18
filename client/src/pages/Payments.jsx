@@ -72,6 +72,7 @@ export default function Payments() {
 
 function PaymentModal({ customers, onClose, onSaved }) {
   const [customerId, setCustomerId] = useState('');
+  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [reference, setReference] = useState('');
@@ -100,7 +101,7 @@ function PaymentModal({ customers, onClose, onSaved }) {
     setSubmitting(true);
     try {
       await api.post('/payments', {
-        customerId, amount: Number(amount), paymentMethod, reference,
+        customerId, paymentDate, amount: Number(amount), paymentMethod, reference,
         allocations: Object.entries(allocations)
           .filter(([, amt]) => amt && Number(amt) > 0)
           .map(([salesInvoiceId, amt]) => ({ salesInvoiceId, amount: Number(amt) })),
@@ -125,6 +126,10 @@ function PaymentModal({ customers, onClose, onSaved }) {
               <option value="">Select</option>
               {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
+          </div>
+          <div className="form-group">
+            <label>Date received</label>
+            <input type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} required />
           </div>
           <div className="form-group">
             <label>Amount received (GHS)</label>

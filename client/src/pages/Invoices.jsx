@@ -137,8 +137,13 @@ export default function Invoices() {
 function InvoiceModal({ customers, products, orders, onClose, onSaved }) {
   const [mode, setMode] = useState('standalone'); // 'standalone' | 'fromOrder'
   const [customerId, setCustomerId] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [warehouses, setWarehouses] = useState([]);
+  const [warehouseId, setWarehouseId] = useState(''); // blank = do not deduct stock
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState([emptyLine()]);
+
+  useEffect(() => { api.get('/warehouses').then(({ data }) => setWarehouses(data)).catch(() => {}); }, []);
 
   const [salesOrderId, setSalesOrderId] = useState('');
   const [orderDetail, setOrderDetail] = useState(null);
@@ -171,10 +176,10 @@ function InvoiceModal({ customers, products, orders, onClose, onSaved }) {
             unitPrice: Number(l.unit_price), discountPercent: 0, taxPercent: 0,
           }));
         if (!invoiceLines.length) throw new Error('Enter a quantity for at least one line');
-        payload = { customerId: orderDetail.customer_id, salesOrderId, lines: invoiceLines, notes };
+        payload = { customerId: orderDetail.customer_id, salesOrderId, invoiceDate, lines: invoiceLines, notes };
       } else {
         payload = {
-          customerId, notes,
+          customerId, notes, invoiceDate, warehouseId: warehouseId || undefined,
           lines: lines.filter((l) => l.productId && l.quantity).map((l) => ({
             productId: l.productId, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice),
             discountPercent: Number(l.discountPercent) || 0, taxPercent: Number(l.taxPercent) || 0,
@@ -204,6 +209,10 @@ function InvoiceModal({ customers, products, orders, onClose, onSaved }) {
         </div>
 
         <form onSubmit={handleSubmit}>
+          <div className="form-group">
+            <label>Invoice date</label>
+            <input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} required />
+          </div>
           {mode === 'standalone' ? (
             <>
               <div className="form-group">
@@ -212,6 +221,14 @@ function InvoiceModal({ customers, products, orders, onClose, onSaved }) {
                   <option value="">Select</option>
                   {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
+              </div>
+              <div className="form-group">
+                <label>Deduct stock from warehouse</label>
+                <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+                  <option value="">Do not deduct stock</option>
+                  {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+                {warehouseId && <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4 }}>Sold quantities leave this warehouse now and cost of goods sold is posted. Services are skipped. Use this when there is no delivery note for the sale.</p>}
               </div>
               <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-muted)' }}>Line items</label>
               <LineItemsEditor lines={lines} setLines={setLines} products={products} />

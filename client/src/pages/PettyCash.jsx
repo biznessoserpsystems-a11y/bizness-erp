@@ -306,7 +306,7 @@ function VoucherModal({ accountId, expenseAccounts, existing, onClose, onSaved }
     description: existing?.description || '',
     amount: existing ? existing.amount : '',
     expenseAccountId: existing?.expense_account_id || '',
-    voucherDate: existing?.voucher_date ? String(existing.voucher_date).slice(0, 10) : '',
+    voucherDate: existing?.voucher_date ? String(existing.voucher_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
   });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -317,10 +317,9 @@ function VoucherModal({ accountId, expenseAccounts, existing, onClose, onSaved }
     setSubmitting(true);
     try {
       if (existing) {
-        await api.put(`/petty-cash-accounts/${accountId}/vouchers/${existing.id}`, { ...form, amount: Number(form.amount), voucherDate: form.voucherDate || undefined });
+        await api.put(`/petty-cash-accounts/${accountId}/vouchers/${existing.id}`, { ...form, amount: Number(form.amount) });
       } else {
-        const { voucherDate, ...createBody } = form;
-        await api.post(`/petty-cash-accounts/${accountId}/vouchers`, { ...createBody, amount: Number(form.amount) });
+        await api.post(`/petty-cash-accounts/${accountId}/vouchers`, { ...form, amount: Number(form.amount) });
       }
       onSaved();
     } catch (err) {
@@ -336,12 +335,10 @@ function VoucherModal({ accountId, expenseAccounts, existing, onClose, onSaved }
         <h2>{existing ? `Edit voucher ${existing.voucher_no}` : 'New petty cash voucher'}</h2>
         {error && <div className="error-banner">{error}</div>}
         <form onSubmit={handleSubmit}>
-          {existing && (
-            <div className="form-group">
-              <label>Date</label>
-              <input type="date" value={form.voucherDate} onChange={(e) => setForm((f) => ({ ...f, voucherDate: e.target.value }))} />
-            </div>
-          )}
+          <div className="form-group">
+            <label>Date</label>
+            <input type="date" value={form.voucherDate} onChange={(e) => setForm((f) => ({ ...f, voucherDate: e.target.value }))} required />
+          </div>
           <div className="form-group">
             <label>Payee</label>
             <input value={form.payee} onChange={(e) => setForm((f) => ({ ...f, payee: e.target.value }))} />
@@ -378,7 +375,7 @@ function ReceiptModal({ accountId, bankAccounts, existing, onClose, onSaved }) {
     bankAccountId: existing?.bank_account_id || '',
     referenceNo: existing?.reference_no || '',
     amount: existing ? existing.amount : '',
-    receiptDate: existing?.receipt_date ? String(existing.receipt_date).slice(0, 10) : '',
+    receiptDate: existing?.receipt_date ? String(existing.receipt_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
   });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -391,9 +388,8 @@ function ReceiptModal({ accountId, bankAccounts, existing, onClose, onSaved }) {
     try {
       const body = { ...form, amount: Number(form.amount), bankAccountId: needsBankAccount ? form.bankAccountId : null };
       if (existing) {
-        await api.put(`/petty-cash-accounts/${accountId}/receipts/${existing.id}`, { ...body, receiptDate: form.receiptDate || undefined });
+        await api.put(`/petty-cash-accounts/${accountId}/receipts/${existing.id}`, body);
       } else {
-        delete body.receiptDate;
         await api.post(`/petty-cash-accounts/${accountId}/receipts`, body);
       }
       onSaved();
@@ -410,12 +406,10 @@ function ReceiptModal({ accountId, bankAccounts, existing, onClose, onSaved }) {
         <h2>{existing ? `Edit receipt ${existing.receipt_no}` : 'New petty cash receipt'}</h2>
         {error && <div className="error-banner">{error}</div>}
         <form onSubmit={handleSubmit}>
-          {existing && (
-            <div className="form-group">
-              <label>Date</label>
-              <input type="date" value={form.receiptDate} onChange={(e) => setForm((f) => ({ ...f, receiptDate: e.target.value }))} />
-            </div>
-          )}
+          <div className="form-group">
+            <label>Date</label>
+            <input type="date" value={form.receiptDate} onChange={(e) => setForm((f) => ({ ...f, receiptDate: e.target.value }))} required />
+          </div>
           <div className="form-group">
             <label>Received from</label>
             <input value={form.receivedFrom} onChange={(e) => setForm((f) => ({ ...f, receivedFrom: e.target.value }))} placeholder="e.g. Owner top-up, Main Cashier" />
