@@ -91,6 +91,7 @@ const createVoucher = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { payee, description, amount, expenseAccountId, voucherDate } = req.body;
   if (!description || !amount || !expenseAccountId) throw new ApiError(400, 'description, amount, and expenseAccountId are required');
+  if (!voucherDate) throw new ApiError(400, 'voucherDate is required');
 
   const client = await db.getClient();
   try {
@@ -111,7 +112,7 @@ const createVoucher = asyncHandler(async (req, res) => {
     const voucherResult = await client.query(
       `INSERT INTO petty_cash_vouchers (petty_cash_account_id, voucher_no, voucher_date, payee, description, amount, expense_account_id, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [id, voucherNo, voucherDate || new Date().toISOString().slice(0, 10), payee || null, description, amount, expenseAccountId, req.user.id]
+      [id, voucherNo, voucherDate, payee || null, description, amount, expenseAccountId, req.user.id]
     );
     const voucher = voucherResult.rows[0];
 
@@ -260,6 +261,7 @@ const createReceipt = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { receivedFrom, paymentMethod, bankAccountId, referenceNo, amount, receiptDate } = req.body;
   if (!amount || Number(amount) <= 0) throw new ApiError(400, 'amount is required and must be greater than zero');
+  if (!receiptDate) throw new ApiError(400, 'receiptDate is required');
   const validMethods = ['cash', 'bank_transfer', 'mobile_money', 'cheque', 'card'];
   const method = paymentMethod || 'cash';
   if (!validMethods.includes(method)) throw new ApiError(400, `paymentMethod must be one of: ${validMethods.join(', ')}`);
@@ -292,7 +294,7 @@ const createReceipt = asyncHandler(async (req, res) => {
     const receiptResult = await client.query(
       `INSERT INTO petty_cash_receipts (petty_cash_account_id, receipt_no, receipt_date, received_from, payment_method, bank_account_id, reference_no, amount, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [id, receiptNo, receiptDate || new Date().toISOString().slice(0, 10), receivedFrom || null, method, method !== 'cash' ? bankAccountId : null, referenceNo || null, amount, req.user.id]
+      [id, receiptNo, receiptDate, receivedFrom || null, method, method !== 'cash' ? bankAccountId : null, referenceNo || null, amount, req.user.id]
     );
     const receipt = receiptResult.rows[0];
 

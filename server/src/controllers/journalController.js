@@ -41,6 +41,7 @@ const getEntry = asyncHandler(async (req, res) => {
 // POST /journal-entries  { entryDate, description, lines: [{ accountId, debit, credit, description }] }
 const createEntry = asyncHandler(async (req, res) => {
   const { entryDate, description, lines } = req.body;
+  if (!entryDate) throw new ApiError(400, 'entryDate is required');
   if (!description) throw new ApiError(400, 'description is required');
   if (!Array.isArray(lines) || lines.length < 2) throw new ApiError(400, 'At least two lines are required for a balanced entry');
 

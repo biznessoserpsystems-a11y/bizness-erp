@@ -29,14 +29,17 @@ async function refreshInvoiceStatus(client, invoiceId) {
   await client.query('UPDATE sales_invoices SET status = $1, updated_at = NOW() WHERE id = $2', [status, invoiceId]);
 }
 
-// POST /payments  { customerId, amount, paymentMethod, reference, notes, currency?, exchangeRate?, allocations?: [{ salesInvoiceId, amount }] }
+// POST /payments  { customerId, paymentDate, amount, paymentMethod, reference, notes, currency?, exchangeRate?, allocations?: [{ salesInvoiceId, amount }] }
 // `amount` and each allocation's `amount` are in the payment's own currency. Allocations
 // can only be made against invoices in that SAME currency — settling a foreign-currency
 // invoice with a different-currency receipt would need its own conversion step, which
 // isn't modeled here (see README).
 const createPayment = asyncHandler(async (req, res) => {
-  const { customerId, amount, paymentMethod, reference, notes, currency, exchangeRate, allocations } = req.body;
+  const { customerId, paymentDate: paymentDateInput, amount, paymentMethod, reference, notes, currency, exchangeRate, allocations } = req.body;
   if (!customerId || !amount || !paymentMethod) throw new ApiError(400, 'customerId, amount, and paymentMethod are required');
+  if (!paymentDateInput) throw new ApiError(400, 'paymentDate is required');
+  const paymentDate = String(paymentDateInput).slice(0, 10);
+  if (Number.isNaN(new Date(paymentDate).getTime())) throw new ApiError(400, 'paymentDate is not a valid date');
 
   const allocatedTotal = (allocations || []).reduce((sum, a) => sum + Number(a.amount), 0);
   if (allocatedTotal > Number(amount)) throw new ApiError(400, 'Allocated amount cannot exceed the payment amount');
@@ -50,7 +53,6 @@ const createPayment = asyncHandler(async (req, res) => {
     const customerResult = await client.query('SELECT currency FROM customers WHERE id = $1 AND company_id = $2', [customerId, req.user.companyId]);
     if (!customerResult.rows.length) throw new ApiError(404, 'Customer not found');
 
-    const paymentDate = new Date().toISOString().slice(0, 10);
     const payCurrency = currency || customerResult.rows[0].currency || baseCurrency;
     const payRate = payCurrency === baseCurrency
       ? 1
@@ -58,9 +60,9 @@ const createPayment = asyncHandler(async (req, res) => {
 
     const paymentNo = await salesService.generateDocNo(client, req.user.companyId, 'RCT');
     const paymentResult = await client.query(
-      `INSERT INTO customer_payments (company_id, customer_id, payment_no, amount, unallocated_amount, payment_method, reference, notes, created_by, currency, exchange_rate)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-      [req.user.companyId, customerId, paymentNo, amount, Number(amount) - allocatedTotal, paymentMethod, reference || null, notes || null, req.user.id, payCurrency, payRate]
+      `INSERT INTO customer_payments (company_id, customer_id, payment_no, payment_date, amount, unallocated_amount, payment_method, reference, notes, created_by, currency, exchange_rate)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+      [req.user.companyId, customerId, paymentNo, paymentDate, amount, Number(amount) - allocatedTotal, paymentMethod, reference || null, notes || null, req.user.id, payCurrency, payRate]
     );
     const payment = paymentResult.rows[0];
 
@@ -150,10 +152,10 @@ const createPayment = asyncHandler(async (req, res) => {
   }
 });
 
-// POST /payments/:id/allocate  { salesInvoiceId, amount } — apply previously unallocated funds to an invoice
+// POST /payments/:id/allocate  { salesInvoiceId, amount, allocationDate? } — apply previously unallocated funds to an invoice
 const allocatePayment = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const { salesInvoiceId, amount } = req.body;
+  const { salesInvoiceId, amount, allocationDate } = req.body;
   if (!salesInvoiceId || !amount) throw new ApiError(400, 'salesInvoiceId and amount are required');
 
   const client = await db.getClient();
@@ -208,7 +210,7 @@ const allocatePayment = asyncHandler(async (req, res) => {
       }
 
       await accountingService.postJournalEntry(client, {
-        companyId: req.user.companyId, userId: req.user.id, entryDate: new Date().toISOString().slice(0, 10),
+        companyId: req.user.companyId, userId: req.user.id, entryDate: allocationDate ? String(allocationDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
         referenceType: 'customer_payment', referenceId: id, description: `Apply payment ${payment.payment_no} to invoice`, lines: glLines,
       });
     }
