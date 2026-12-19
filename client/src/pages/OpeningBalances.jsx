@@ -14,6 +14,12 @@ export default function OpeningBalances() {
   const [values, setValues] = useState({}); // accountId -> { debit, credit } as strings
   const [openingDate, setOpeningDate] = useState('');
   const [existing, setExisting] = useState(null);
+  const [suppliers, setSuppliers] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [apAccountId, setApAccountId] = useState(null);
+  const [arAccountId, setArAccountId] = useState(null);
+  const [supplierRows, setSupplierRows] = useState([]); // { supplierId, amount }
+  const [customerRows, setCustomerRows] = useState([]); // { customerId, amount }
   const [legacyRowCount, setLegacyRowCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -22,17 +28,28 @@ export default function OpeningBalances() {
 
   function load() {
     setLoading(true);
-    Promise.all([api.get('/chart-of-accounts'), api.get('/opening-balance-entry')])
-      .then(([a, o]) => {
+    Promise.all([api.get('/chart-of-accounts'), api.get('/opening-balance-entry'), api.get('/suppliers').catch(() => ({ data: [] })), api.get('/customers').catch(() => ({ data: [] }))])
+      .then(([a, o, s, c]) => {
+        setSuppliers(s.data);
+        setCustomers(c.data);
+        setApAccountId(o.data.apAccountId);
+        setArAccountId(o.data.arAccountId);
         setAccounts(a.data.filter((acc) => acc.is_active !== false));
         const next = {};
+        const sRows = [];
+        const cRows = [];
         for (const l of o.data.lines) {
+          // Lines tied to a supplier/customer go to the party tables; the rest stay on the account row.
+          if (l.supplier_id) { sRows.push({ supplierId: l.supplier_id, amount: String(Number(l.credit) || Number(l.debit)) }); continue; }
+          if (l.customer_id) { cRows.push({ customerId: l.customer_id, amount: String(Number(l.debit) || Number(l.credit)) }); continue; }
           next[l.account_id] = {
             debit: Number(l.debit) > 0 ? String(Number(l.debit)) : '',
             credit: Number(l.credit) > 0 ? String(Number(l.credit)) : '',
           };
         }
         setValues(next);
+        setSupplierRows(sRows);
+        setCustomerRows(cRows);
         setExisting(o.data.entry);
         setLegacyRowCount(o.data.legacyRowCount);
         if (o.data.entry) setOpeningDate(String(o.data.entry.entry_date).slice(0, 10));
@@ -63,8 +80,11 @@ export default function OpeningBalances() {
       credit += c;
       if (d > 0 || c > 0) used += 1;
     }
+    // Supplier balances are credits on Accounts Payable; customer balances are debits on Accounts Receivable.
+    for (const r of supplierRows) { const a = Number(r.amount) || 0; if (a > 0) { credit += a; used += 1; } }
+    for (const r of customerRows) { const a = Number(r.amount) || 0; if (a > 0) { debit += a; used += 1; } }
     return { debit, credit, used, difference: Math.round((debit - credit) * 100) / 100 };
-  }, [values]);
+  }, [values, supplierRows, customerRows]);
 
   const grouped = useMemo(() => TYPE_ORDER.map((type) => ({
     type, rows: accounts.filter((a) => a.account_type === type).sort((a, b) => String(a.account_code).localeCompare(String(b.account_code), undefined, { numeric: true })),
@@ -80,11 +100,18 @@ export default function OpeningBalances() {
       const lines = Object.entries(values)
         .map(([accountId, v]) => ({ accountId, debit: Number(v.debit) || 0, credit: Number(v.credit) || 0 }))
         .filter((l) => l.debit > 0 || l.credit > 0);
+      if (supplierRows.some((r) => Number(r.amount) > 0 && !r.supplierId) || customerRows.some((r) => Number(r.amount) > 0 && !r.customerId)) {
+        throw new Error('Choose a supplier or customer for every row that has an amount');
+      }
+      if (supplierRows.some((r) => Number(r.amount) > 0) && !apAccountId) throw new Error('Set the Accounts Payable account under GL Mappings first');
+      if (customerRows.some((r) => Number(r.amount) > 0) && !arAccountId) throw new Error('Set the Accounts Receivable account under GL Mappings first');
+      for (const r of supplierRows) if (Number(r.amount) > 0) lines.push({ accountId: apAccountId, debit: 0, credit: Number(r.amount), supplierId: r.supplierId });
+      for (const r of customerRows) if (Number(r.amount) > 0) lines.push({ accountId: arAccountId, debit: Number(r.amount), credit: 0, customerId: r.customerId });
       await api.put('/opening-balance-entry', { openingDate, lines });
       setMessage('Opening balances saved and posted to the ledger.');
       load();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to save opening balances');
+      setError(err.response?.data?.error || err.message || 'Failed to save opening balances');
     } finally {
       setSaving(false);
     }
@@ -140,13 +167,22 @@ export default function OpeningBalances() {
           </table>
         )}
 
+        <PartyBalances
+          title="Supplier balances (what you owe each supplier)" help="These post as credits on Accounts Payable, tagged to each supplier, so each supplier shows its own opening balance. Anything typed on the Accounts Payable row above is added on top as 'not assigned'."
+          rows={supplierRows} setRows={setSupplierRows} parties={suppliers} idKey="supplierId" disabled={!apAccountId} disabledNote="Accounts Payable is not mapped yet (Settings → GL Mappings)."
+        />
+        <PartyBalances
+          title="Customer balances (what each customer owes you)" help="These post as debits on Accounts Receivable, tagged to each customer. Anything typed on the Accounts Receivable row above is added on top as 'not assigned'."
+          rows={customerRows} setRows={setCustomerRows} parties={customers} idKey="customerId" disabled={!arAccountId} disabledNote="Accounts Receivable is not mapped yet (Settings → GL Mappings)."
+        />
+
         <div className="modal-actions" style={{ marginTop: 16 }}>
           <button className="btn btn-primary" style={{ width: 'auto' }} disabled={!canSave} onClick={handleSave}>
             {saving ? 'Saving...' : existing ? 'Replace opening balances' : 'Save opening balances'}
           </button>
         </div>
         <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 8 }}>
-          Customer and supplier balances: enter the control totals here (Accounts Receivable and Accounts Payable), but also create dated invoices for each customer or supplier so they can be paid off. Stock quantities are entered under Inventory.
+          Supplier and customer balances above feed the ledger only. To let a customer or supplier pay off an opening balance against a specific invoice, also create a dated invoice for it. Stock quantities are entered under Inventory.
         </p>
       </div>
     </DashboardLayout>
@@ -169,5 +205,42 @@ function GroupRows({ group, values, setField }) {
         );
       })}
     </>
+  );
+}
+
+function PartyBalances({ title, help, rows, setRows, parties, idKey, disabled, disabledNote }) {
+  const total = rows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+  const update = (i, patch) => setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  return (
+    <div style={{ marginTop: 20 }}>
+      <h3 style={{ fontSize: 14, marginBottom: 4 }}>{title}</h3>
+      <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 8 }}>{help}</p>
+      {disabled ? <p style={{ fontSize: 12 }}>{disabledNote}</p> : (
+        <>
+          <table>
+            <thead><tr><th>{idKey === 'supplierId' ? 'Supplier' : 'Customer'}</th><th style={{ width: 180 }}>Amount (GHS)</th><th style={{ width: 80 }}></th></tr></thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={i}>
+                  <td>
+                    <select value={r[idKey]} onChange={(e) => update(i, { [idKey]: e.target.value })} style={{ width: '100%', padding: '6px 8px' }}>
+                      <option value="">Select…</option>
+                      {parties.map((p) => (
+                        <option key={p.id} value={p.id} disabled={rows.some((o, oi) => oi !== i && o[idKey] === p.id)}>{p.supplier_code || p.customer_code} — {p.name}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td><input type="number" step="0.01" min="0" value={r.amount} onChange={(e) => update(i, { amount: e.target.value })} style={{ width: '100%', padding: '6px 8px', border: '1px solid var(--color-border)', borderRadius: 6 }} /></td>
+                  <td><button type="button" className="btn btn-secondary btn-sm" onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>Remove</button></td>
+                </tr>
+              ))}
+              {rows.length === 0 && <tr><td colSpan={3} style={{ color: 'var(--color-text-muted)' }}>None added.</td></tr>}
+            </tbody>
+            <tfoot><tr style={{ fontWeight: 700 }}><td>Total</td><td colSpan={2}>{fmt(total)}</td></tr></tfoot>
+          </table>
+          <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 8 }} onClick={() => setRows((prev) => [...prev, { [idKey]: '', amount: '' }])}>+ Add {idKey === 'supplierId' ? 'supplier' : 'customer'}</button>
+        </>
+      )}
+    </div>
   );
 }
