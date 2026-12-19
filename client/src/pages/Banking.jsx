@@ -8,6 +8,7 @@ export default function Banking() {
   const [glAccounts, setGlAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState(null);
   const [reconcileAccount, setReconcileAccount] = useState(null);
 
   function load() {
@@ -49,6 +50,7 @@ export default function Banking() {
                   <td>{a.account_code} — {a.account_name}</td>
                   <td>{a.currency}</td>
                   <td style={{ display: 'flex', gap: 8 }}>
+                    <button className="btn btn-secondary btn-sm" onClick={() => setEditing(a)}>Edit</button>
                     <button className="btn btn-secondary btn-sm" onClick={() => openReconcile(a.id)}>Reconcile</button>
                     <Link to={`/accounting/banking/${a.id}/reconciliation-statement`} className="btn btn-secondary btn-sm">Statement</Link>
                   </td>
@@ -60,13 +62,15 @@ export default function Banking() {
         )}
       </div>
 
-      {showModal && <BankModal glAccounts={glAccounts} onClose={() => setShowModal(false)} onSaved={() => { setShowModal(false); load(); }} />}
+      {(showModal || editing) && <BankModal glAccounts={glAccounts} bank={editing} onClose={() => { setShowModal(false); setEditing(null); }} onSaved={() => { setShowModal(false); setEditing(null); load(); }} />}
     </DashboardLayout>
   );
 }
 
-function BankModal({ glAccounts, onClose, onSaved }) {
-  const [form, setForm] = useState({ accountId: '', bankName: '', accountNumber: '', branch: '', currency: 'GHS' });
+function BankModal({ glAccounts, bank, onClose, onSaved }) {
+  const [form, setForm] = useState(bank
+    ? { accountId: bank.account_id, bankName: bank.bank_name, accountNumber: bank.account_number || '', branch: bank.branch || '', currency: bank.currency || 'GHS' }
+    : { accountId: '', bankName: '', accountNumber: '', branch: '', currency: 'GHS' });
   const [currencies, setCurrencies] = useState(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -84,7 +88,8 @@ function BankModal({ glAccounts, onClose, onSaved }) {
     setError('');
     setSubmitting(true);
     try {
-      await api.post('/bank-accounts', form);
+      if (bank) await api.put(`/bank-accounts/${bank.id}`, form);
+      else await api.post('/bank-accounts', form);
       onSaved();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to add bank account');
@@ -96,7 +101,7 @@ function BankModal({ glAccounts, onClose, onSaved }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>Add bank account</h2>
+        <h2>{bank ? 'Edit bank account' : 'Add bank account'}</h2>
         {error && <div className="error-banner">{error}</div>}
         <form onSubmit={handleSubmit}>
           <div className="form-group">
@@ -128,6 +133,9 @@ function BankModal({ glAccounts, onClose, onSaved }) {
               <option value="">Select</option>
               {glAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
             </select>
+            <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
+              Give each bank its own ledger account (a sub-account of Bank Account works well) so each bank has its own balance, opening balance and reconciliation. Entries already posted stay on the account they were posted to.
+            </p>
           </div>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
