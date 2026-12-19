@@ -1,0 +1,104 @@
+/* Theme polish + Christmas decorations. Loaded from ThemeContext. Selectors carry an `html` prefix so they win over styles.css regardless of load order. */
+/* =====================================================================
+   UX polish — small, consistent refinements across the app
+   ===================================================================== */
+html { scroll-behavior: smooth; }
+html ::selection { background: color-mix(in srgb, var(--color-primary) 22%, transparent); }
+
+/* Keyboard users always see where they are */
+html a:focus-visible, html button:focus-visible, html [role="button"]:focus-visible, html [tabindex]:focus-visible, html summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Buttons: smoother, follow the accent colour, tactile press */
+html .btn { transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.08s ease, border-color 0.15s ease; }
+html .btn:active:not(:disabled) { transform: translateY(1px); }
+html .btn-primary:hover:not(:disabled) { box-shadow: 0 6px 16px color-mix(in srgb, var(--color-primary) 30%, transparent); }
+html .btn-secondary:hover { border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border)); }
+
+/* Cards and tiles: a little life on hover where they navigate somewhere */
+html .kpi-card-link { transition: box-shadow 0.18s ease, border-color 0.18s ease, transform 0.18s ease; }
+html .kpi-card-link:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(33, 30, 25, 0.12); }
+html .module-tile { transition: transform 0.18s ease, box-shadow 0.18s ease; }
+html .module-tile:hover { transform: translateY(-2px); }
+
+/* Tables: easier to track a row across the page */
+html table tbody tr { transition: background-color 0.12s ease; }
+html table tbody tr:hover { background: var(--color-hover-bg); }
+html td { vertical-align: middle; }
+
+/* Dialogs: fade and rise in, soften what's behind */
+html .modal-overlay { backdrop-filter: blur(2px); animation: ux-fade 0.15s ease; }
+html .modal { animation: ux-rise 0.18s ease; }
+@keyframes ux-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ux-rise { from { opacity: 0; transform: translateY(8px) scale(0.99); } to { opacity: 1; transform: none; } }
+
+/* Pages ease in instead of snapping */
+html .dashboard-layout, html .card { animation: ux-fade 0.22s ease; }
+
+/* Inputs: calm placeholder text, clearer focus ring that follows the accent colour */
+html input::placeholder, html textarea::placeholder { color: var(--color-text-muted); opacity: 0.65; }
+html .form-group input:focus, html .form-group select:focus, html .form-group textarea:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 18%, transparent);
+}
+
+/* Touch screens: bigger tap targets on the small buttons */
+@media (pointer: coarse) {
+  html .btn-sm { min-height: 40px; }
+  html table td, html table th { padding-top: 12px; padding-bottom: 12px; }
+}
+
+/* =====================================================================
+   Christmas theme (Settings → Theme → Christmas & seasonal)
+   ===================================================================== */
+html .festive-decor { position: fixed; inset: 0; pointer-events: none; z-index: 45; overflow: hidden; }
+
+html .festive-lights {
+  position: absolute; top: 0; left: 0; right: 0; height: 14px;
+  display: flex; justify-content: space-between; overflow: hidden;
+  padding: 0 4px;
+}
+html .festive-lights::before {
+  content: ''; position: absolute; top: 2px; left: 0; right: 0; height: 2px;
+  background: #1F4E2E; opacity: 0.6;
+}
+html .festive-bulb {
+  position: relative; top: 3px; flex: 0 0 auto;
+  width: 7px; height: 10px; border-radius: 50% 50% 55% 55%;
+  background: var(--bulb);
+  box-shadow: 0 0 8px 2px var(--bulb);
+  animation: festive-twinkle 2.4s ease-in-out infinite;
+}
+@keyframes festive-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+html .festive-flake {
+  position: absolute; top: -12px; border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 3px rgba(70, 110, 150, 0.55);
+  opacity: 0.85;
+  animation-name: festive-fall; animation-timing-function: linear; animation-iteration-count: infinite;
+}
+@keyframes festive-fall {
+  from { transform: translate3d(0, -5vh, 0); }
+  to { transform: translate3d(var(--drift), 105vh, 0); }
+}
+
+/* Candy-cane stripe under the page header, holly-red active tab */
+html[data-festive="christmas"] .topbar {
+  border-bottom: 3px solid transparent;
+  border-image: repeating-linear-gradient(135deg, #B01E2E 0 12px, #FFFFFF 12px 24px, #1F6B3F 24px 36px) 1;
+}
+html[data-festive="christmas"] .dashboard-hero { border-color: color-mix(in srgb, #B01E2E 35%, var(--color-border)); }
+html[data-festive="christmas"] .dashboard-hero::after {
+  content: '🎁 ❄ 🎄'; position: absolute; right: 18px; top: 12px; font-size: 20px; letter-spacing: 6px; opacity: 0.9;
+}
+html .christmas-card { border-color: color-mix(in srgb, #B01E2E 30%, var(--color-border)); }
+
+@media (prefers-reduced-motion: reduce) {
+  html .festive-snow { display: none; }
+  html .festive-bulb { animation: none; }
+  html { scroll-behavior: auto; }
+  html .modal, html .modal-overlay, html .dashboard-layout, html .card, html .btn, html .kpi-card-link, html .module-tile { animation: none; transition: none; }
+}
