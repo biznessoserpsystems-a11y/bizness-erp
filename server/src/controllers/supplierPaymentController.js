@@ -100,7 +100,7 @@ const createPayment = asyncHandler(async (req, res) => {
       const apAccount = await accountingService.getMappedAccountId(client, req.user.companyId, 'accounts_payable');
       const cashAccount = await accountingService.getMappedAccountId(client, req.user.companyId, 'cash_default');
       const glLines = [
-        { accountId: apAccount, debit: apTotalBase, credit: 0, description: `Supplier payment ${paymentNo}` },
+        { accountId: apAccount, debit: apTotalBase, credit: 0, description: `Supplier payment ${paymentNo}`, supplierId },
         { accountId: cashAccount, debit: 0, credit: cashBase, description: `Supplier payment ${paymentNo}` },
       ];
 

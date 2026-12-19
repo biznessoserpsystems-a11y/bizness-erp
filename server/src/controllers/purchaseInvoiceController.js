@@ -177,7 +177,7 @@ const createInvoice = asyncHandler(async (req, res) => {
         const vatInputAccount = await accountingService.getMappedAccountId(client, req.user.companyId, 'vat_input');
         glLines.push({ accountId: vatInputAccount, debit: vatBase, credit: 0, description: `Input VAT on ${invoiceNo}` });
       }
-      glLines.push({ accountId: apAccount, debit: 0, credit: apBase, description: `Purchase invoice ${invoiceNo}` });
+      glLines.push({ accountId: apAccount, debit: 0, credit: apBase, description: `Purchase invoice ${invoiceNo}`, supplierId: invoice.supplier_id });
 
       await accountingService.postJournalEntry(client, {
         companyId: req.user.companyId, userId: req.user.id, entryDate: invoice.invoice_date,

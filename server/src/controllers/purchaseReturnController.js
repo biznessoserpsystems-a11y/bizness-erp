@@ -91,7 +91,7 @@ const createReturn = asyncHandler(async (req, res) => {
       const apAccount = await accountingService.getMappedAccountId(client, req.user.companyId, 'accounts_payable');
       const inventoryAccount = await accountingService.getMappedAccountId(client, req.user.companyId, 'inventory_asset');
       const apBase = Math.round(totals.totalAmount * rate * 100) / 100;
-      const glLines = [{ accountId: apAccount, debit: apBase, credit: 0, description: `Return ${returnNo}` }];
+      const glLines = [{ accountId: apAccount, debit: apBase, credit: 0, description: `Return ${returnNo}`, supplierId }];
 
       if (totals.taxAmount > 0) {
         const vatInputAccount = await accountingService.getMappedAccountId(client, req.user.companyId, 'vat_input');
