@@ -102,7 +102,13 @@ function foreignSchemasIn(text) {
 function prepareRestoreSql(text) {
   const withoutSchemaStatements = text
     .replace(/^DROP SCHEMA IF EXISTS public;\r?\n/m, '')
-    .replace(/^CREATE SCHEMA public;\r?\n/m, '');
+    .replace(/^CREATE SCHEMA public;\r?\n/m, '')
+    // Row-level-security policies, triggers and rules are dropped together with their table by the
+    // preamble below. pg_dump --clean still writes "DROP POLICY IF EXISTS x ON public.t" for each of
+    // them, and on a hosted Postgres that statement fails with 'relation "public.t" does not exist'
+    // once the table is already gone, which aborts the whole restore. The tables are recreated by the
+    // dump, and the dump then recreates each policy, so these drop lines are safe to remove.
+    .replace(/^DROP (?:POLICY|TRIGGER|RULE) IF EXISTS [^\n]* ON public\.[^\n;]*;\r?\n/gm, '');
   // Drop every table in public first (CASCADE), including tables the backup doesn't know about, so a
   // newer table with a foreign key into an older one can't block the restore. lock_timeout makes a
   // blocked DROP fail with a clear message instead of hanging until the request times out.
