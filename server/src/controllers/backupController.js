@@ -99,16 +99,27 @@ function foreignSchemasIn(text) {
 // pg_dump --clean writes DROP SCHEMA public / CREATE SCHEMA public, which fails whenever an extension
 // (pgcrypto, uuid-ossp) lives in public, and public must never be dropped on a hosted database anyway.
 // The tables are cleared by the preamble below instead, so those two lines are removed.
+// A line like "DROP POLICY IF EXISTS tenant_isolation ON public.workflow_steps;". pg_dump --clean writes
+// one for every row-level-security policy, trigger and rule. The preamble below drops every table first,
+// and on a hosted Postgres this statement then fails with 'relation "public.t" does not exist', which
+// aborts the whole restore. Dropping a table already removes its policies, triggers and rules, and the
+// dump recreates them afterwards, so these lines are safe to remove. Matched line by line (any line
+// ending, optional indentation, quoted or plain names) so the real file's formatting can't defeat it.
+const TABLE_BOUND_DROP = /^\s*DROP\s+(?:POLICY|TRIGGER|RULE)\s+IF\s+EXISTS\s.*\sON\s.*;\s*$/i;
+
+function stripTableBoundDrops(text) {
+  let removed = 0;
+  const kept = text.split(/\r\n|\n|\r/).filter((line) => {
+    if (TABLE_BOUND_DROP.test(line)) { removed += 1; return false; }
+    return true;
+  });
+  return { sql: kept.join('\n'), removed };
+}
+
 function prepareRestoreSql(text) {
-  const withoutSchemaStatements = text
+  const withoutSchemaStatements = stripTableBoundDrops(text).sql
     .replace(/^DROP SCHEMA IF EXISTS public;\r?\n/m, '')
-    .replace(/^CREATE SCHEMA public;\r?\n/m, '')
-    // Row-level-security policies, triggers and rules are dropped together with their table by the
-    // preamble below. pg_dump --clean still writes "DROP POLICY IF EXISTS x ON public.t" for each of
-    // them, and on a hosted Postgres that statement fails with 'relation "public.t" does not exist'
-    // once the table is already gone, which aborts the whole restore. The tables are recreated by the
-    // dump, and the dump then recreates each policy, so these drop lines are safe to remove.
-    .replace(/^DROP (?:POLICY|TRIGGER|RULE) IF EXISTS [^\n]* ON public\.[^\n;]*;\r?\n/gm, '');
+    .replace(/^CREATE SCHEMA public;\r?\n/m, '');
   // Drop every table in public first (CASCADE), including tables the backup doesn't know about, so a
   // newer table with a foreign key into an older one can't block the restore. lock_timeout makes a
   // blocked DROP fail with a clear message instead of hanging until the request times out.
@@ -153,6 +164,7 @@ const restoreBackup = asyncHandler(async (req, res) => {
     throw new ApiError(400, `This backup also contains the database host's own system schemas (${foreign.slice(0, 5).join(', ')}${foreign.length > 5 ? ', ...' : ''}), which can't be restored safely. It was made before backups were limited to the app's own data. Create a new backup from this page and restore that one. Restore was not attempted.`);
   }
 
+  const removedDrops = stripTableBoundDrops(text).removed;
   const restoreSql = Buffer.from(prepareRestoreSql(text), 'utf8');
   // -f - makes psql report the line number of a failure ('psql:<stdin>:1234: ERROR ...') and -b echoes the
   // failing statement, so a restore error can be traced to the exact line of the backup file.
@@ -181,7 +193,7 @@ const restoreBackup = asyncHandler(async (req, res) => {
     if (code !== 0) {
       // Lead with the lines that explain the failure; psql can print a lot of other output around them.
       // Show psql's own output (line number, message, the failing statement) rather than a filtered subset.
-      return respond(500, { error: 'Restore failed and was rolled back — no changes were made.', details: (stderrOutput.trim() || `psql exited with code ${code}`).slice(0, 2000) });
+      return respond(500, { error: 'Restore failed and was rolled back — no changes were made.', details: `[restore prep v3: removed ${removedDrops} table-bound DROP line(s)]\n${(stderrOutput.trim() || `psql exited with code ${code}`).slice(0, 2000)}` });
     }
 
     await recordAudit({
@@ -210,4 +222,4 @@ const listBackupLogs = asyncHandler(async (req, res) => {
   res.json(rows);
 });
 
-module.exports = { createBackup, restoreBackup, listBackupLogs, looksLikeCompleteDump, foreignSchemasIn, prepareRestoreSql };
+module.exports = { createBackup, restoreBackup, listBackupLogs, looksLikeCompleteDump, foreignSchemasIn, prepareRestoreSql, stripTableBoundDrops };
