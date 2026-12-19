@@ -50,7 +50,7 @@ async function getOpenFiscalPeriod(client, companyId, entryDate) {
 
 /**
  * Posts a balanced double-entry journal entry.
- * lines: [{ accountId, debit, credit, description, customerId }] — always in the
+ * lines: [{ accountId, debit, credit, description, customerId, supplierId }] — always in the
  * company's BASE currency. If the source document was in a foreign currency, pass
  * currency/exchangeRate/foreignTotal purely as audit trail; nothing here uses them
  * for arithmetic — the caller converts foreign amounts to base currency first.
@@ -79,9 +79,9 @@ async function postJournalEntry(client, { companyId, userId, entryDate, referenc
   let order = 0;
   for (const line of lines) {
     await client.query(
-      `INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit, credit, description, customer_id, line_order)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [entry.id, line.accountId, line.debit || 0, line.credit || 0, line.description || null, line.customerId || null, order++]
+      `INSERT INTO journal_entry_lines (journal_entry_id, account_id, debit, credit, description, customer_id, supplier_id, line_order)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [entry.id, line.accountId, line.debit || 0, line.credit || 0, line.description || null, line.customerId || null, line.supplierId || null, order++]
     );
   }
 
@@ -96,7 +96,7 @@ async function reverseJournalEntry(client, { companyId, userId, journalEntryId, 
 
   const lines = await client.query('SELECT * FROM journal_entry_lines WHERE journal_entry_id = $1', [journalEntryId]);
   const reversedLines = lines.rows.map((l) => ({
-    accountId: l.account_id, debit: l.credit, credit: l.debit, description: `Reversal: ${l.description || ''}`, customerId: l.customer_id,
+    accountId: l.account_id, debit: l.credit, credit: l.debit, description: `Reversal: ${l.description || ''}`, customerId: l.customer_id, supplierId: l.supplier_id,
   }));
 
   const reversal = await postJournalEntry(client, {
