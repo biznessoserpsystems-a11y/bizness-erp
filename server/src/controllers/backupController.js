@@ -148,7 +148,9 @@ const restoreBackup = asyncHandler(async (req, res) => {
   }
 
   const restoreSql = Buffer.from(prepareRestoreSql(text), 'utf8');
-  const restore = spawn('psql', ['--single-transaction', '--set', 'ON_ERROR_STOP=1', DATABASE_URL]);
+  // -f - makes psql report the line number of a failure ('psql:<stdin>:1234: ERROR ...') and -b echoes the
+  // failing statement, so a restore error can be traced to the exact line of the backup file.
+  const restore = spawn('psql', ['--single-transaction', '--set', 'ON_ERROR_STOP=1', '--echo-errors', '-f', '-', DATABASE_URL]);
   let responded = false;
   const respond = (status, body) => { if (!responded) { responded = true; res.status(status).json(body); } };
 
@@ -172,8 +174,8 @@ const restoreBackup = asyncHandler(async (req, res) => {
 
     if (code !== 0) {
       // Lead with the lines that explain the failure; psql can print a lot of other output around them.
-      const keyLines = stderrOutput.split('\n').filter((l) => /^(psql:|ERROR|DETAIL|HINT|CONTEXT|LINE|FATAL)/.test(l)).join('\n');
-      return respond(500, { error: 'Restore failed and was rolled back — no changes were made.', details: (keyLines || stderrOutput || `psql exited with code ${code}`).slice(0, 2000) });
+      // Show psql's own output (line number, message, the failing statement) rather than a filtered subset.
+      return respond(500, { error: 'Restore failed and was rolled back — no changes were made.', details: (stderrOutput.trim() || `psql exited with code ${code}`).slice(0, 2000) });
     }
 
     await recordAudit({
