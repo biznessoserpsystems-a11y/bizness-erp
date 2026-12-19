@@ -69,8 +69,8 @@ export default function Banking() {
 
 function BankModal({ glAccounts, bank, onClose, onSaved }) {
   const [form, setForm] = useState(bank
-    ? { accountId: bank.account_id, bankName: bank.bank_name, accountNumber: bank.account_number || '', branch: bank.branch || '', currency: bank.currency || 'GHS' }
-    : { accountId: '', bankName: '', accountNumber: '', branch: '', currency: 'GHS' });
+    ? { accountId: bank.account_id, bankName: bank.bank_name, accountNumber: bank.account_number || '', branch: bank.branch || '', currency: bank.currency || 'GHS', openingBalance: '', openingDate: '' }
+    : { accountId: '', bankName: '', accountNumber: '', branch: '', currency: 'GHS', openingBalance: '', openingDate: '' });
   const [currencies, setCurrencies] = useState(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -88,8 +88,14 @@ function BankModal({ glAccounts, bank, onClose, onSaved }) {
     setError('');
     setSubmitting(true);
     try {
-      if (bank) await api.put(`/bank-accounts/${bank.id}`, form);
-      else await api.post('/bank-accounts', form);
+      if (bank) {
+        const { data } = await api.put(`/bank-accounts/${bank.id}`, form);
+        if (data.opening?.usedExistingDate) window.alert(`Saved. Your company already has opening balances dated ${data.opening.openingDate}, so this bank's balance was added to that date.`);
+      }
+      else {
+        const { data } = await api.post('/bank-accounts', form);
+        if (data.opening?.usedExistingDate) window.alert(`Saved. Your company already has opening balances dated ${data.opening.openingDate}, so this bank's balance was added to that date.`);
+      }
       onSaved();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to add bank account');
@@ -129,14 +135,34 @@ function BankModal({ glAccounts, bank, onClose, onSaved }) {
           </div>
           <div className="form-group">
             <label>Linked GL account</label>
-            <select value={form.accountId} onChange={update('accountId')} required>
-              <option value="">Select</option>
+            <select value={form.accountId === bank?.account_id ? '' : form.accountId} onChange={update('accountId')}>
+              <option value="">{bank ? 'Keep current account' : 'Create automatically (recommended)'}</option>
+              {bank && <option value="AUTO">Create its own account automatically (recommended)</option>}
               {glAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
             </select>
             <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
-              Give each bank its own ledger account (a sub-account of Bank Account works well) so each bank has its own balance, opening balance and reconciliation. Entries already posted stay on the account they were posted to.
+              {bank
+                ? 'Each bank should have its own ledger account so it has its own balance and reconciliation. Entries already posted stay on the account they were posted to.'
+                : 'Left on automatic, this bank gets its own account under Bank Account in the Chart of Accounts, so it has its own balance, opening balance and reconciliation.'}
             </p>
           </div>
+          {(
+            <>
+              <div className="form-group">
+                <label>Opening balance (optional)</label>
+                <input type="number" step="0.01" value={form.openingBalance} onChange={update('openingBalance')} placeholder="Balance on your opening date" />
+                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 0' }}>
+                  Enter the amount in GHS (the ledger currency); use a negative number if the account is overdrawn. It is added to your opening balances, balanced against Retained Earnings.
+                </p>
+              </div>
+              {Number(form.openingBalance) !== 0 && form.openingBalance !== '' && (
+                <div className="form-group">
+                  <label>Opening date</label>
+                  <input type="date" value={form.openingDate} onChange={update('openingDate')} required />
+                </div>
+              )}
+            </>
+          )}
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
             <button type="submit" className="btn btn-primary" style={{ width: 'auto' }} disabled={submitting}>{submitting ? 'Saving...' : 'Save'}</button>
