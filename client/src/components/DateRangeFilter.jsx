@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 const PRESETS = [
+  { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
   { key: 'this_month', label: 'This month' },
   { key: 'last_3_months', label: 'Last 3 months' },
   { key: 'last_6_months', label: 'Last 6 months' },
@@ -11,6 +13,12 @@ const PRESETS = [
 
 function fmt(d) {
   return d.toISOString().slice(0, 10);
+}
+
+// Local calendar date (not UTC), so "today" is the user's own day.
+function fmtLocal(d) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /**
@@ -24,6 +32,12 @@ export function resolveDateRange(mode, customFrom, customTo) {
   const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
   switch (mode) {
+    case 'today':
+      return { from: fmtLocal(endOfToday), to: fmtLocal(endOfToday) };
+    case 'yesterday': {
+      const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+      return { from: fmtLocal(y), to: fmtLocal(y) };
+    }
     case 'this_month': {
       const from = new Date(now.getFullYear(), now.getMonth(), 1);
       return { from: fmt(from), to: fmt(endOfToday) };
@@ -75,7 +89,7 @@ export function monthBucketsInRange(from, to) {
     buckets.push({
       from: fmt(bucketStart),
       to: fmt(bucketEnd),
-      label: cursor.toLocaleDateString(undefined, { month: 'short', year: '2-digit' }),
+      label: from === to ? start.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : cursor.toLocaleDateString(undefined, { month: 'short', year: '2-digit' }),
     });
     cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
   }
