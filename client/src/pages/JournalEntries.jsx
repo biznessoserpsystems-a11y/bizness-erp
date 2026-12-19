@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
+import AccountSelect from '../components/AccountSelect';
 import { useToast } from '../context/ToastContext';
 import { useOfflineDraft } from '../hooks/useOfflineDraft';
 
@@ -203,10 +204,7 @@ function JournalModal({ accounts, onClose, onSaved }) {
               {lines.map((line, idx) => (
                 <tr key={idx}>
                   <td>
-                    <select value={line.accountId} onChange={(e) => updateLine(idx, 'accountId', e.target.value)} style={{ width: '100%', padding: '6px 8px', border: '1px solid var(--color-border)', borderRadius: 6 }} required>
-                      <option value="">Select account</option>
-                      {accounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-                    </select>
+                    <AccountSelect accounts={accounts} value={line.accountId} onChange={(v) => updateLine(idx, 'accountId', v)} />
                   </td>
                   <td><input type="number" step="0.01" value={line.debit} onChange={(e) => updateLine(idx, 'debit', e.target.value)} style={{ width: '100%', padding: '6px 8px', border: '1px solid var(--color-border)', borderRadius: 6 }} /></td>
                   <td><input type="number" step="0.01" value={line.credit} onChange={(e) => updateLine(idx, 'credit', e.target.value)} style={{ width: '100%', padding: '6px 8px', border: '1px solid var(--color-border)', borderRadius: 6 }} /></td>

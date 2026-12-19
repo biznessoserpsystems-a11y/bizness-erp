@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
+import AccountSelect from '../components/AccountSelect';
 import { BarChartWidget, formatMoney } from '../components/charts';
 
 const money = (n) => `GHS ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
@@ -148,26 +149,20 @@ function IncomeModal({ incomeAccounts, depositAccounts, onClose, onSaved }) {
           </div>
           <div className="form-group">
             <label>Income account</label>
-            <select value={form.incomeAccountId} onChange={(e) => setForm((f) => ({ ...f, incomeAccountId: e.target.value }))} required>
-              <option value="">Select</option>
-              {operating.length > 0 && (
-                <optgroup label="Operating Revenue">
-                  {operating.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-                </optgroup>
-              )}
-              {other.length > 0 && (
-                <optgroup label="Other Income">
-                  {other.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-                </optgroup>
-              )}
-            </select>
+            <AccountSelect
+              accounts={incomeAccounts}
+              groups={[
+                { label: 'Operating Revenue', accounts: operating },
+                { label: 'Other Income', accounts: other },
+              ]}
+              value={form.incomeAccountId}
+              onChange={(v) => setForm((f) => ({ ...f, incomeAccountId: v }))}
+              placeholder="Select"
+            />
           </div>
           <div className="form-group">
             <label>Deposited into</label>
-            <select value={form.depositAccountId} onChange={(e) => setForm((f) => ({ ...f, depositAccountId: e.target.value }))} required>
-              <option value="">Select</option>
-              {depositAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-            </select>
+            <AccountSelect accounts={depositAccounts} value={form.depositAccountId} onChange={(v) => setForm((f) => ({ ...f, depositAccountId: v }))} placeholder="Select" />
           </div>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>

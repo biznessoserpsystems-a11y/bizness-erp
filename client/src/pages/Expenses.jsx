@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
+import AccountSelect from '../components/AccountSelect';
 import { BarChartWidget, formatMoney } from '../components/charts';
 
 const money = (n) => `GHS ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
@@ -156,36 +157,22 @@ function ExpenseModal({ expenseAccounts, paymentAccounts, onClose, onSaved }) {
           </div>
           <div className="form-group">
             <label>Expense account</label>
-            <select value={form.expenseAccountId} onChange={(e) => setForm((f) => ({ ...f, expenseAccountId: e.target.value }))} required>
-              <option value="">Select</option>
-              {cogs.length > 0 && (
-                <optgroup label="Cost of Sales">
-                  {cogs.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-                </optgroup>
-              )}
-              {operating.length > 0 && (
-                <optgroup label="Operating Expenses">
-                  {operating.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-                </optgroup>
-              )}
-              {financeCosts.length > 0 && (
-                <optgroup label="Finance Costs">
-                  {financeCosts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-                </optgroup>
-              )}
-              {taxExpense.length > 0 && (
-                <optgroup label="Income Tax Expense">
-                  {taxExpense.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-                </optgroup>
-              )}
-            </select>
+            <AccountSelect
+              accounts={expenseAccounts}
+              groups={[
+                { label: 'Cost of Sales', accounts: cogs },
+                { label: 'Operating Expenses', accounts: operating },
+                { label: 'Finance Costs', accounts: financeCosts },
+                { label: 'Income Tax Expense', accounts: taxExpense },
+              ]}
+              value={form.expenseAccountId}
+              onChange={(v) => setForm((f) => ({ ...f, expenseAccountId: v }))}
+              placeholder="Select"
+            />
           </div>
           <div className="form-group">
             <label>Paid from</label>
-            <select value={form.paymentAccountId} onChange={(e) => setForm((f) => ({ ...f, paymentAccountId: e.target.value }))} required>
-              <option value="">Select</option>
-              {paymentAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-            </select>
+            <AccountSelect accounts={paymentAccounts} value={form.paymentAccountId} onChange={(v) => setForm((f) => ({ ...f, paymentAccountId: v }))} placeholder="Select" />
           </div>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>

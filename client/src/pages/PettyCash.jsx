@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
+import AccountSelect from '../components/AccountSelect';
 import { useAuth } from '../context/AuthContext';
 import { BarChartWidget, PieChartWidget, formatMoney } from '../components/charts';
 
@@ -353,10 +354,7 @@ function VoucherModal({ accountId, expenseAccounts, existing, onClose, onSaved }
           </div>
           <div className="form-group">
             <label>Expense account</label>
-            <select value={form.expenseAccountId} onChange={(e) => setForm((f) => ({ ...f, expenseAccountId: e.target.value }))} required>
-              <option value="">Select</option>
-              {expenseAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-            </select>
+            <AccountSelect accounts={expenseAccounts} value={form.expenseAccountId} onChange={(v) => setForm((f) => ({ ...f, expenseAccountId: v }))} placeholder="Select" />
           </div>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
