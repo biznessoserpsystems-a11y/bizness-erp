@@ -26,6 +26,34 @@ const createBankAccount = asyncHandler(async (req, res) => {
   res.status(201).json(rows[0]);
 });
 
+// PUT /bank-accounts/:id  { bankName, accountNumber, branch, currency, accountId }
+// Re-pointing a bank at its own ledger account lets each bank carry its own balance, opening
+// balance and reconciliation. Entries already posted stay on the account they were posted to.
+const updateBankAccount = asyncHandler(async (req, res) => {
+  const { bankName, accountNumber, branch, currency, accountId } = req.body;
+  const existing = await db.query('SELECT * FROM bank_accounts WHERE id = $1 AND company_id = $2', [req.params.id, req.user.companyId]);
+  if (!existing.rows.length) throw new ApiError(404, 'Bank account not found');
+  if (bankName !== undefined && !String(bankName).trim()) throw new ApiError(400, 'bankName cannot be empty');
+
+  if (accountId && accountId !== existing.rows[0].account_id) {
+    const acct = await db.query('SELECT id, account_type FROM chart_of_accounts WHERE id = $1 AND company_id = $2', [accountId, req.user.companyId]);
+    if (!acct.rows.length) throw new ApiError(404, 'GL account not found');
+    if (acct.rows[0].account_type !== 'asset') throw new ApiError(400, 'A bank must be linked to an asset account');
+    const inUse = await db.query('SELECT bank_name FROM bank_accounts WHERE company_id = $1 AND account_id = $2 AND id <> $3 LIMIT 1', [req.user.companyId, accountId, req.params.id]);
+    if (inUse.rows.length) throw new ApiError(400, `That GL account is already used by ${inUse.rows[0].bank_name}. Create a separate account for this bank.`);
+  }
+
+  const { rows } = await db.query(
+    `UPDATE bank_accounts SET
+       bank_name = COALESCE($1, bank_name), account_number = COALESCE($2, account_number), branch = COALESCE($3, branch),
+       currency = COALESCE($4, currency), account_id = COALESCE($5, account_id)
+     WHERE id = $6 AND company_id = $7 RETURNING *`,
+    [bankName ? String(bankName).trim() : null, accountNumber ?? null, branch ?? null, currency || null, accountId || null, req.params.id, req.user.companyId]
+  );
+  await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'UPDATE', entityType: 'bank_account', entityId: rows[0].id, newValues: { bankName, accountId }, ip: req.ip });
+  res.json(rows[0]);
+});
+
 // GET /bank-accounts/:id/statement-lines
 const listStatementLines = asyncHandler(async (req, res) => {
   const { id } = req.params;
@@ -271,4 +299,4 @@ const getReconciliationStatement = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { listBankAccounts, createBankAccount, listStatementLines, importStatementLines, getReconciliationView, autoReconcile, reconcileLine, getReconciliationStatement };
+module.exports = { listBankAccounts, createBankAccount, updateBankAccount, listStatementLines, importStatementLines, getReconciliationView, autoReconcile, reconcileLine, getReconciliationStatement };
