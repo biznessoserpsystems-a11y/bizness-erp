@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
 
 export default function GeneralLedger() {
-  const [tab, setTab] = useState('trial-balance');
+  // The dashboard links here with ?account=<id> to open that account's ledger directly.
+  const [searchParams] = useSearchParams();
+  const linkedAccount = searchParams.get('account') || '';
+  const [tab, setTab] = useState(linkedAccount ? 'ledger' : 'trial-balance');
 
   return (
     <DashboardLayout title="General Ledger" breadcrumb={[{ label: 'Accounting & Finance', to: '/accounting' }, { label: 'General Ledger' }]}>
@@ -12,7 +16,7 @@ export default function GeneralLedger() {
         <button className={tab === 'ledger' ? 'btn btn-primary' : 'btn btn-secondary'} style={{ width: 'auto' }} onClick={() => setTab('ledger')}>Account Ledger</button>
       </div>
       {tab === 'trial-balance' && <TrialBalance />}
-      {tab === 'ledger' && <AccountLedger />}
+      {tab === 'ledger' && <AccountLedger initialAccountId={linkedAccount} />}
     </DashboardLayout>
   );
 }
@@ -62,9 +66,9 @@ function TrialBalance() {
   );
 }
 
-function AccountLedger() {
+function AccountLedger({ initialAccountId = '' }) {
   const [accounts, setAccounts] = useState([]);
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useState(initialAccountId);
   const [data, setData] = useState(null);
   const [bySupplier, setBySupplier] = useState(null);
   const [supplierId, setSupplierId] = useState('');

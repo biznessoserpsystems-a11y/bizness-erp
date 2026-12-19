@@ -14,7 +14,30 @@ import { IconAlertTriangle, IconClock, IconFinance, IconSales, IconCRM, IconInve
 import { IconBadge, TrendPill, Breadcrumb } from '../Style';
 import DashboardHeroGraphic from '../components/DashboardHeroGraphic';
 import AlertExplainer from '../components/AlertExplainer';
+import DashboardTodayPanel from '../components/DashboardTodayPanel';
+import DashboardCustomize from '../components/DashboardCustomize';
 import { formatComplianceCategory } from './ComplianceCalendar';
+
+// Cards a user can hide from the dashboard (Customize menu).
+const CUSTOMIZE_ITEMS = [
+  { key: 'card.total-revenue-latest-period', label: 'Total revenue (latest period)' },
+  { key: 'card.net-profit-latest-period', label: 'Net profit (latest period)' },
+  { key: 'card.cash-balance', label: 'Cash balance' },
+  { key: 'card.bank-balance', label: 'Bank balance' },
+  { key: 'card.accounts-receivable', label: 'Accounts receivable' },
+  { key: 'card.accounts-payable', label: 'Accounts payable' },
+  { key: 'card.inventory-value', label: 'Inventory value' },
+  { key: 'card.assets-value', label: 'Assets value' },
+  { key: 'card.customers', label: 'Customers' },
+  { key: 'card.suppliers', label: 'Suppliers' },
+  { key: 'card.employees', label: 'Employees' },
+  { key: 'today.sales', label: 'Today: sales invoiced' },
+  { key: 'today.receipts', label: 'Today: money received' },
+  { key: 'today.purchases', label: 'Today: purchases billed' },
+  { key: 'today.payments', label: 'Today: paid to suppliers' },
+  { key: 'today.expenses', label: 'Today: expenses' },
+  { key: 'attention', label: 'Needs attention' },
+];
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -77,6 +100,39 @@ export default function Dashboard() {
   const rangeDisplayLabel = monthBuckets.length > 1
     ? `${monthBuckets[0].label} – ${monthBuckets[monthBuckets.length - 1].label}`
     : (monthBuckets[0]?.label || 'Selected period');
+
+  // Ledger-based headline numbers and the period's activity, in one call.
+  const [summary, setSummary] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/dashboard/summary', { params: { from: range.from, to: range.to } })
+      .then(({ data }) => { if (!cancelled) setSummary(data); })
+      .catch(() => { if (!cancelled) setSummary(null); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeMode, customFrom, customTo]);
+
+  // Cards the user chose to hide (remembered per user in this browser).
+  const hiddenKey = `dashboard.hidden.${user?.id || 'user'}`;
+  const [hidden, setHidden] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(hiddenKey) || '[]'); } catch { return []; }
+  });
+  const saveHidden = (next) => { setHidden(next); try { localStorage.setItem(hiddenKey, JSON.stringify(next)); } catch { /* storage unavailable */ } };
+  const show = (key) => !hidden.includes(key);
+
+  // Previous / next day, shown while a single day is selected.
+  const singleDay = range.from === range.to;
+  function shiftDay(delta) {
+    const d = new Date(`${range.from}T00:00:00`);
+    d.setDate(d.getDate() + delta);
+    const pad = (n) => String(n).padStart(2, '0');
+    const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    setCustomFrom(iso);
+    setCustomTo(iso);
+    setRangeMode('custom');
+  }
+  const todayIso = (() => { const d = new Date(); const pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })();
+  const periodLabel = rangeMode === 'today' ? 'Today' : singleDay ? new Date(`${range.from}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : rangeDisplayLabel;
 
   useEffect(() => {
     function loadDashboard() {
@@ -358,7 +414,12 @@ export default function Dashboard() {
   const highestBranch = sortedBranches[0] || null;
   const lowestBranch = sortedBranches.length > 1 ? sortedBranches[sortedBranches.length - 1] : null;
   const topCategory = (categoryRevenue || []).slice().sort((a, b) => Number(b.revenue) - Number(a.revenue))[0] || null;
-  const cashPosition = (cashTotal !== null ? cashTotal : 0) + (pettyCashTotal !== null ? pettyCashTotal : 0);
+  const ledger = summary?.balances || null;
+  const bankValue = ledger && ledger.bank !== null && ledger.bank !== undefined ? ledger.bank : cashTotal;
+  const receivablesValue = ledger && ledger.receivables !== null && ledger.receivables !== undefined ? ledger.receivables : receivablesTotal;
+  const payablesValue = ledger && ledger.payables !== null && ledger.payables !== undefined ? ledger.payables : payablesTotal;
+  const asOfLabel = summary ? new Date(`${summary.asOf}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const cashPosition = (bankValue !== null && bankValue !== undefined ? bankValue : 0) + (pettyCashTotal !== null ? pettyCashTotal : 0);
   const customerChart = (topCustomers || []).map((c) => ({ name: c.name, revenue: Number(c.revenue) }));
   const productChart = (topProducts || []).map((p) => ({ name: p.name, revenue: Number(p.revenue) }));
 
@@ -416,6 +477,12 @@ export default function Dashboard() {
       breadcrumb={[{ label: 'Home', to: '/' }]}
       actions={(
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {singleDay && (
+            <div style={{ display: 'inline-flex', gap: 4 }}>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ width: 'auto' }} title="Previous day" onClick={() => shiftDay(-1)}>‹</button>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ width: 'auto' }} title="Next day" disabled={range.from >= todayIso} onClick={() => shiftDay(1)}>›</button>
+            </div>
+          )}
           <DateRangeFilter
             mode={rangeMode}
             onModeChange={setRangeMode}
@@ -423,6 +490,7 @@ export default function Dashboard() {
             customTo={customTo}
             onCustomChange={(f, t) => { setCustomFrom(f); setCustomTo(t); }}
           />
+          <DashboardCustomize items={CUSTOMIZE_ITEMS} hidden={hidden} onToggle={(k) => saveHidden(hidden.includes(k) ? hidden.filter((x) => x !== k) : [...hidden, k])} onReset={() => saveHidden([])} />
           <LiveIndicator lastUpdated={lastUpdated} />
         </div>
       )}
@@ -430,7 +498,9 @@ export default function Dashboard() {
       <div className="dashboard-layout">
         <div className="dashboard-main">
           <DashboardHeroGraphic firstName={user?.firstName} />
+          <DashboardTodayPanel summary={summary} periodLabel={periodLabel} currency={currency} show={show} />
           <div className="kpi-grid">
+{show('card.total-revenue-latest-period') && (
             <Link to="/accounting/statements" className="kpi-card kpi-card-link">
               <IconBadge icon={IconFinance} tone="primary" />
               <div className="kpi-label">Total revenue (latest period)</div>
@@ -439,6 +509,8 @@ export default function Dashboard() {
                 <div className="kpi-footer"><TrendPill current={latestFinance.Revenue} previous={prevFinance.Revenue} label="vs last month" /></div>
               )}
             </Link>
+)}
+{show('card.net-profit-latest-period') && (
             <Link to="/accounting/statements" className="kpi-card kpi-card-link">
               <IconBadge icon={IconFinance} tone="success" />
               <div className="kpi-label">Net profit (latest period)</div>
@@ -447,53 +519,75 @@ export default function Dashboard() {
                 <div className="kpi-footer"><TrendPill current={latestFinance.Profit} previous={prevFinance.Profit} label="vs last month" /></div>
               )}
             </Link>
+)}
+{show('card.cash-balance') && (
             <Link to="/accounting/petty-cash" className="kpi-card kpi-card-link">
               <IconBadge icon={IconFinance} tone="info" />
               <div className="kpi-label">Cash balance</div>
               <div className="kpi-value">{pettyCashTotal !== null ? money(pettyCashTotal) : '—'}</div>
               <div className="kpi-footer" style={{ color: 'var(--color-text-muted)', fontSize: 11.5 }}>Petty cash on hand</div>
             </Link>
+)}
+{show('card.bank-balance') && (
             <Link to="/accounting/banking" className="kpi-card kpi-card-link">
               <IconBadge icon={IconFinance} tone="info" />
               <div className="kpi-label">Bank balance</div>
-              <div className="kpi-value">{cashTotal !== null ? money(cashTotal) : '—'}</div>
+              <div className="kpi-value">{bankValue !== null && bankValue !== undefined ? money(bankValue) : '—'}</div>
+              {summary && <div className="kpi-footer" style={{ color: 'var(--color-text-muted)', fontSize: 11.5 }}>Ledger balance as at {asOfLabel}</div>}
             </Link>
-            <Link to="/sales/reports" className="kpi-card kpi-card-link">
+)}
+{show('card.accounts-receivable') && (
+            <Link to={summary?.links?.receivablesAccountId ? `/accounting/ledger?account=${summary.links.receivablesAccountId}` : '/sales/reports'} className="kpi-card kpi-card-link">
               <IconBadge icon={IconCRM} tone="error" />
               <div className="kpi-label">Accounts receivable</div>
-              <div className="kpi-value">{receivablesTotal !== null && receivablesTotal !== undefined ? money(receivablesTotal) : '—'}</div>
+              <div className="kpi-value">{receivablesValue !== null && receivablesValue !== undefined ? money(receivablesValue) : '—'}</div>
+              {summary && ledger?.receivables !== null && ledger?.receivables !== undefined && <div className="kpi-footer" style={{ color: 'var(--color-text-muted)', fontSize: 11.5 }}>Ledger balance as at {asOfLabel}</div>}
             </Link>
-            <Link to="/procurement/purchase-invoices" className="kpi-card kpi-card-link">
+)}
+{show('card.accounts-payable') && (
+            <Link to={summary?.links?.payablesAccountId ? `/accounting/ledger?account=${summary.links.payablesAccountId}` : '/procurement/purchase-invoices'} className="kpi-card kpi-card-link">
               <IconBadge icon={IconProcurement} tone="warning" />
               <div className="kpi-label">Accounts payable</div>
-              <div className="kpi-value">{payablesTotal !== null ? money(payablesTotal) : '—'}</div>
+              <div className="kpi-value">{payablesValue !== null && payablesValue !== undefined ? money(payablesValue) : '—'}</div>
+              {summary && ledger?.payables !== null && ledger?.payables !== undefined && <div className="kpi-footer" style={{ color: 'var(--color-text-muted)', fontSize: 11.5 }}>Ledger balance as at {asOfLabel}</div>}
             </Link>
+)}
+{show('card.inventory-value') && (
             <Link to="/inventory/reports" className="kpi-card kpi-card-link">
               <IconBadge icon={IconInventory} tone="neutral" />
               <div className="kpi-label">Inventory value</div>
               <div className="kpi-value">{inventoryValue !== null && inventoryValue !== undefined ? money(inventoryValue) : '—'}</div>
             </Link>
+)}
+{show('card.assets-value') && (
             <Link to="/assets" className="kpi-card kpi-card-link">
               <IconBadge icon={IconAssets} tone="neutral" />
               <div className="kpi-label">Assets value</div>
               <div className="kpi-value">{assetsValue !== null ? money(assetsValue) : '—'}</div>
               <div className="kpi-footer" style={{ color: 'var(--color-text-muted)', fontSize: 11.5 }}>Non-current (fixed) assets</div>
             </Link>
+)}
+{show('card.customers') && (
             <Link to="/sales/customers" className="kpi-card kpi-card-link">
               <IconBadge icon={IconCRM} tone="primary" />
               <div className="kpi-label">Customers</div>
               <div className="kpi-value">{customerCount !== null ? customerCount : '—'}</div>
             </Link>
+)}
+{show('card.suppliers') && (
             <Link to="/procurement/suppliers" className="kpi-card kpi-card-link">
               <IconBadge icon={IconProcurement} tone="neutral" />
               <div className="kpi-label">Suppliers</div>
               <div className="kpi-value">{supplierCount !== null ? supplierCount : '—'}</div>
             </Link>
+)}
+{show('card.employees') && (
             <Link to="/hr/payroll" className="kpi-card kpi-card-link">
               <IconBadge icon={IconHR} tone="success" />
               <div className="kpi-label">Employees</div>
               <div className="kpi-value">{employeeCount !== null ? employeeCount : '—'}</div>
             </Link>
+)}
           </div>
 
           <BusinessInsights loading={!insightsReady} insights={insights} />
