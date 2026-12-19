@@ -8,7 +8,10 @@ const MODES = [
 ];
 
 export default function ThemeSettings() {
-  const { mode, setMode, accent, setAccent, secondary, setSecondary, secondaryPresets } = useTheme();
+  const { mode, setMode, accent, setAccent, secondary, setSecondary, secondaryPresets, festive, setFestive, festiveActive } = useTheme();
+
+  function applyChristmasLook() { setAccent('christmas'); setSecondary('pine'); setFestive('on'); }
+  function backToDefault() { setAccent('cedi'); setSecondary('charcoal'); setFestive('auto'); }
 
   return (
     <DashboardLayout title="Theme Settings" breadcrumb={[{ label: 'Settings' }, { label: 'Theme' }]}>
@@ -30,6 +33,38 @@ export default function ThemeSettings() {
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="card christmas-card">
+        <h2>🎄 Christmas &amp; seasonal</h2>
+        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginTop: -8 }}>
+          Twinkling lights, gentle snowfall and a festive greeting on the dashboard. It does not change your data or any report.
+          {festiveActive ? ' Decorations are on right now.' : ' Decorations are off right now.'}
+        </p>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
+          {[
+            { key: 'auto', label: 'Automatic', blurb: '1 Dec – 5 Jan only' },
+            { key: 'on', label: 'Always on', blurb: 'Decorations all year' },
+            { key: 'off', label: 'Off', blurb: 'No decorations' },
+          ].map((o) => (
+            <button
+              key={o.key}
+              onClick={() => setFestive(o.key)}
+              className={festive === o.key ? 'btn btn-primary' : 'btn btn-secondary'}
+              style={{ width: 'auto', flexDirection: 'column', alignItems: 'flex-start', height: 'auto', padding: '12px 16px', textAlign: 'left', gap: 2 }}
+            >
+              <span style={{ fontWeight: 700 }}>{o.label}</span>
+              <span style={{ fontWeight: 400, fontSize: 12, opacity: 0.85 }}>{o.blurb}</span>
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button className="btn btn-primary" style={{ width: 'auto' }} onClick={applyChristmasLook}>Apply the full Christmas look</button>
+          <button className="btn btn-secondary" style={{ width: 'auto' }} onClick={backToDefault}>Back to the default look</button>
+        </div>
+        <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '10px 0 0' }}>
+          The full Christmas look sets the Christmas Red accent and the Pine Night sidebar and turns decorations on. You can still change any of them below. Your choice is remembered on this device.
+        </p>
       </div>
 
       <div className="card">
