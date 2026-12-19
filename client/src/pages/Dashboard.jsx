@@ -69,7 +69,7 @@ export default function Dashboard() {
 
   const [lastUpdated, setLastUpdated] = useState(null);
 
-  const [rangeMode, setRangeMode] = useState('last_6_months');
+  const [rangeMode, setRangeMode] = useState('today'); // the dashboard opens on today's transactions
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const range = resolveDateRange(rangeMode, customFrom, customTo);
