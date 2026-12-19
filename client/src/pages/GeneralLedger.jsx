@@ -66,15 +66,32 @@ function AccountLedger() {
   const [accounts, setAccounts] = useState([]);
   const [accountId, setAccountId] = useState('');
   const [data, setData] = useState(null);
+  const [bySupplier, setBySupplier] = useState(null);
+  const [supplierId, setSupplierId] = useState('');
+  const [byCustomer, setByCustomer] = useState(null);
+  const [customerId, setCustomerId] = useState('');
 
   useEffect(() => {
     api.get('/chart-of-accounts').then(({ data }) => setAccounts(data));
   }, []);
 
+  // Choosing a different account clears the supplier filter and reloads the supplier breakdown.
+  useEffect(() => {
+    setSupplierId('');
+    setCustomerId('');
+    if (!accountId) { setBySupplier(null); setByCustomer(null); return; }
+    api.get(`/ledger/${accountId}/by-customer`).then(({ data }) => setByCustomer(data)).catch(() => setByCustomer(null));
+    api.get(`/ledger/${accountId}/by-supplier`).then(({ data }) => setBySupplier(data)).catch(() => setBySupplier(null));
+  }, [accountId]);
+
   useEffect(() => {
     if (!accountId) { setData(null); return; }
-    api.get(`/ledger/${accountId}`).then(({ data }) => setData(data));
-  }, [accountId]);
+    api.get(`/ledger/${accountId}`, { params: { ...(supplierId ? { supplierId } : {}), ...(customerId ? { customerId } : {}) } }).then(({ data }) => setData(data));
+  }, [accountId, supplierId, customerId]);
+
+  // Supplier columns and the breakdown only appear for accounts that have supplier-tagged lines (Accounts Payable).
+  const hasSuppliers = Boolean(bySupplier?.rows.some((r) => r.supplierId));
+  const hasCustomers = Boolean(byCustomer?.rows.some((r) => r.customerId));
 
   return (
     <div className="card">
@@ -92,21 +109,67 @@ function AccountLedger() {
         <>
           <p style={{ fontSize: 14, marginBottom: 12 }}>
             <strong>{data.account.account_code} — {data.account.account_name}</strong> · Closing balance: GHS {Number(data.closingBalance).toFixed(2)}
+            {(supplierId || customerId) && <> (this {supplierId ? 'supplier' : 'customer'} only)</>}
           </p>
+
+          {hasSuppliers && (
+            <>
+              <h3 style={{ fontSize: 14, margin: '12px 0 6px' }}>Balance by supplier</h3>
+              <table style={{ marginBottom: 16 }}>
+                <thead><tr><th>Supplier</th><th>Debit</th><th>Credit</th><th>Balance</th><th></th></tr></thead>
+                <tbody>
+                  {bySupplier.rows.map((r) => (
+                    <tr key={r.supplierId || 'none'}>
+                      <td>{r.supplierId ? `${r.supplierCode} — ${r.supplierName}` : <em>Not assigned to a supplier (manual journals, opening balances)</em>}</td>
+                      <td>{r.debit > 0 ? r.debit.toFixed(2) : ''}</td>
+                      <td>{r.credit > 0 ? r.credit.toFixed(2) : ''}</td>
+                      <td>GHS {r.balance.toFixed(2)}</td>
+                      <td>{r.supplierId && <button className="btn btn-secondary btn-sm" onClick={() => setSupplierId(supplierId === r.supplierId ? '' : r.supplierId)}>{supplierId === r.supplierId ? 'Show all' : 'View ledger'}</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot><tr style={{ fontWeight: 700 }}><td colSpan={3}>Total (equals the account balance)</td><td colSpan={2}>GHS {bySupplier.total.toFixed(2)}</td></tr></tfoot>
+              </table>
+            </>
+          )}
+
+          {hasCustomers && (
+            <>
+              <h3 style={{ fontSize: 14, margin: '12px 0 6px' }}>Balance by customer</h3>
+              <table style={{ marginBottom: 16 }}>
+                <thead><tr><th>Customer</th><th>Debit</th><th>Credit</th><th>Balance</th><th></th></tr></thead>
+                <tbody>
+                  {byCustomer.rows.map((r) => (
+                    <tr key={r.customerId || 'none'}>
+                      <td>{r.customerId ? `${r.customerCode} — ${r.customerName}` : <em>Not assigned to a customer (manual journals, opening balances)</em>}</td>
+                      <td>{r.debit > 0 ? r.debit.toFixed(2) : ''}</td>
+                      <td>{r.credit > 0 ? r.credit.toFixed(2) : ''}</td>
+                      <td>GHS {r.balance.toFixed(2)}</td>
+                      <td>{r.customerId && <button className="btn btn-secondary btn-sm" onClick={() => setCustomerId(customerId === r.customerId ? '' : r.customerId)}>{customerId === r.customerId ? 'Show all' : 'View ledger'}</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot><tr style={{ fontWeight: 700 }}><td colSpan={3}>Total (equals the account balance)</td><td colSpan={2}>GHS {byCustomer.total.toFixed(2)}</td></tr></tfoot>
+              </table>
+            </>
+          )}
+
           <table>
-            <thead><tr><th>Date</th><th>Entry #</th><th>Description</th><th>Debit</th><th>Credit</th><th>Running balance</th></tr></thead>
+            <thead><tr><th>Date</th><th>Entry #</th>{hasCustomers && <th>Customer</th>}{hasSuppliers && <th>Supplier</th>}<th>Description</th><th>Debit</th><th>Credit</th><th>Running balance</th></tr></thead>
             <tbody>
               {data.lines.map((l) => (
                 <tr key={l.id}>
                   <td>{new Date(l.entry_date).toLocaleDateString()}</td>
                   <td>{l.entry_no}</td>
+                  {hasCustomers && <td>{l.customer_name || '—'}</td>}
+                  {hasSuppliers && <td>{l.supplier_name || '—'}</td>}
                   <td>{l.entry_description || l.description || '—'}</td>
                   <td>{Number(l.debit) > 0 ? Number(l.debit).toFixed(2) : ''}</td>
                   <td>{Number(l.credit) > 0 ? Number(l.credit).toFixed(2) : ''}</td>
                   <td>GHS {Number(l.running_balance).toFixed(2)}</td>
                 </tr>
               ))}
-              {data.lines.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>No transactions on this account.</td></tr>}
+              {data.lines.length === 0 && <tr><td colSpan={6 + (hasSuppliers ? 1 : 0) + (hasCustomers ? 1 : 0)} style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>No transactions on this account.</td></tr>}
             </tbody>
           </table>
         </>
