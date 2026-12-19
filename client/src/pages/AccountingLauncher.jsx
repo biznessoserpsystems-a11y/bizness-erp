@@ -13,6 +13,7 @@ import {
 const TILES = [
   { label: 'Workspace', to: '/accounting/workspace', permission: 'accounting.ledger.view', icon: IconAcctWorkspace, color: '#0B6E4F', bg: '#E7F5EF' },
   { label: 'Chart of Accounts', to: '/accounting/chart-of-accounts', permission: 'accounting.coa.manage', icon: IconAcctChartOfAccounts, color: '#3D6B99', bg: '#E8F0F7' },
+  { label: 'Opening Balances', to: '/accounting/opening-balances', permission: 'accounting.coa.manage', icon: IconAcctLedger, color: '#5B6B7A', bg: '#ECEFF2' },
   { label: 'Journal Entries', to: '/accounting/journal', permission: 'accounting.journal.manage', icon: IconAcctJournal, color: '#6B4FA0', bg: '#F1EBF8' },
   { label: 'General Ledger', to: '/accounting/ledger', permission: 'accounting.ledger.view', icon: IconAcctLedger, color: '#B9790A', bg: '#FBF1DE' },
   { label: 'Banking', to: '/accounting/banking', permission: 'accounting.banking.manage', icon: IconAcctBanking, color: '#2B6CB0', bg: '#EAF1F8' },
