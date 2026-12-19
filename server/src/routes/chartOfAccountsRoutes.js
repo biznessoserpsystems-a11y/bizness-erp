@@ -9,6 +9,7 @@ router.use(authenticate);
 router.get('/chart-of-accounts', requirePermission('accounting.ledger.view', 'accounting.coa.manage'), coa.listAccounts);
 router.post('/chart-of-accounts', requirePermission('accounting.coa.manage'), coa.createAccount);
 router.patch('/chart-of-accounts/:id', requirePermission('accounting.coa.manage'), coa.updateAccount);
+router.delete('/chart-of-accounts/:id', requirePermission('accounting.coa.delete'), coa.deleteAccount);
 
 router.get('/gl-mappings', requirePermission('accounting.coa.manage'), coa.listMappings);
 router.put('/gl-mappings/:mappingKey', requirePermission('accounting.coa.manage'), coa.setMapping);
