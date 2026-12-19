@@ -1,8 +1,11 @@
 import { createContext, useContext, useEffect, useState } from 'react';
+import FestiveDecor from '../components/FestiveDecor';
+import '../theme-polish.css';
 
 const MODE_KEY = 'bizness-os:theme-mode';           // 'light' | 'dark' | 'system'
 const ACCENT_KEY = 'bizness-os:theme-accent';        // preset key, see ACCENT_PRESETS
 const SECONDARY_KEY = 'bizness-os:theme-secondary';  // preset key, see SECONDARY_PRESETS
+const FESTIVE_KEY = 'bizness-os:theme-festive';      // 'auto' | 'on' | 'off' — Christmas decorations
 
 // Every preset keeps the same "one primary + one restrained accent" design
 // philosophy from the original palette — these are alternate color pairs,
@@ -74,6 +77,16 @@ export const ACCENT_PRESETS = {
     swatch: '#55672F',
     vars: { '--color-primary': '#55672F', '--color-primary-dark': '#425023', '--color-gold': '#B3541E', '--color-gold-dark': '#8A3F15' },
   },
+  christmas: {
+    label: 'Christmas Red',
+    swatch: '#A4202E',
+    vars: { '--color-primary': '#A4202E', '--color-primary-dark': '#7F1823', '--color-gold': '#D4A82F', '--color-gold-dark': '#B08A1F' },
+  },
+  holly: {
+    label: 'Holly Green',
+    swatch: '#1F6B3F',
+    vars: { '--color-primary': '#1F6B3F', '--color-primary-dark': '#165030', '--color-gold': '#C23A3A', '--color-gold-dark': '#9B2A2A' },
+  },
   midnight: {
     label: 'Midnight Navy',
     swatch: '#1B2A4A',
@@ -103,6 +116,7 @@ export const SECONDARY_PRESETS = {
   stone: { label: 'Warm Stone', swatch: '#2B2622', vars: { '--color-secondary': '#2B2622' } },
   indigoNight: { label: 'Indigo Night', swatch: '#1E1B3A', vars: { '--color-secondary': '#1E1B3A' } },
   wine: { label: 'Wine Black', swatch: '#2A1420', vars: { '--color-secondary': '#2A1420' } },
+  pine: { label: 'Pine Night (Christmas)', swatch: '#11291B', vars: { '--color-secondary': '#11291B' } },
 };
 
 // The login/register/forgot/reset-password pages show the real
@@ -169,6 +183,21 @@ function loadSecondary() {
   }
 }
 
+function loadFestive() {
+  try {
+    const raw = localStorage.getItem(FESTIVE_KEY);
+    return raw === 'on' || raw === 'off' || raw === 'auto' ? raw : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+/** The Christmas season runs 1 December to 5 January. */
+export function isChristmasSeason(date = new Date()) {
+  const m = date.getMonth();
+  return m === 11 || (m === 0 && date.getDate() <= 5);
+}
+
 function resolveEffectiveMode(mode) {
   if (mode !== 'system') return mode;
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -189,6 +218,13 @@ export function ThemeProvider({ children }) {
   const [mode, setModeState] = useState(loadMode);
   const [accent, setAccentState] = useState(loadAccent);
   const [secondary, setSecondaryState] = useState(loadSecondary);
+  const [festive, setFestiveState] = useState(loadFestive);
+  const festiveActive = festive === 'on' || (festive === 'auto' && isChristmasSeason());
+
+  useEffect(() => {
+    if (festiveActive) document.documentElement.setAttribute('data-festive', 'christmas');
+    else document.documentElement.removeAttribute('data-festive');
+  }, [festiveActive]);
 
   useEffect(() => {
     applyTheme(mode, accent, secondary);
@@ -218,11 +254,18 @@ export function ThemeProvider({ children }) {
     try { localStorage.setItem(SECONDARY_KEY, next); } catch { /* not fatal */ }
   }
 
+  function setFestive(next) {
+    setFestiveState(next);
+    try { localStorage.setItem(FESTIVE_KEY, next); } catch { /* not fatal */ }
+  }
+
   return (
     <ThemeContext.Provider value={{
       mode, setMode, accent, setAccent, secondary, setSecondary,
+      festive, setFestive, festiveActive,
       presets: ACCENT_PRESETS, secondaryPresets: SECONDARY_PRESETS,
     }}>
+      {festiveActive && <FestiveDecor />}
       {children}
     </ThemeContext.Provider>
   );
