@@ -47,3 +47,28 @@ describe('looksLikeCompleteDump', () => {
     expect(looksLikeCompleteDump(fullDump)).toBe(true);
   });
 });
+
+describe('prepareRestoreSql', () => {
+  const { prepareRestoreSql } = require('../controllers/backupController');
+
+  test('removes DROP POLICY / TRIGGER / RULE lines that would fail once the table is dropped', () => {
+    const dump = [
+      '-- PostgreSQL database dump',
+      'DROP SCHEMA IF EXISTS public;',
+      'DROP POLICY IF EXISTS tenant_isolation ON public.workflow_steps;',
+      'DROP TRIGGER IF EXISTS trg ON public.some_table;',
+      'DROP RULE IF EXISTS r1 ON public.other;',
+      'DROP TABLE IF EXISTS public.workflow_steps;',
+      'CREATE SCHEMA public;',
+      'CREATE POLICY tenant_isolation ON public.workflow_steps USING (true);',
+      '-- PostgreSQL database dump complete',
+    ].join('\n');
+    const out = prepareRestoreSql(dump);
+    expect(out).not.toMatch(/DROP POLICY/);
+    expect(out).not.toMatch(/DROP TRIGGER/);
+    expect(out).not.toMatch(/DROP RULE/);
+    expect(out).toContain('DROP TABLE IF EXISTS public.workflow_steps;');
+    expect(out).toContain('CREATE POLICY tenant_isolation ON public.workflow_steps');
+    expect(out).not.toContain('DROP SCHEMA IF EXISTS public;');
+  });
+});
