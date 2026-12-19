@@ -8,6 +8,7 @@ router.use(authenticate);
 
 router.get('/bank-accounts', requirePermission('accounting.banking.manage'), bankController.listBankAccounts);
 router.post('/bank-accounts', requirePermission('accounting.banking.manage'), bankController.createBankAccount);
+router.put('/bank-accounts/:id', requirePermission('accounting.banking.manage'), bankController.updateBankAccount);
 router.get('/bank-accounts/:id/statement-lines', requirePermission('accounting.banking.manage'), bankController.listStatementLines);
 router.post('/bank-accounts/:id/statement-lines', requirePermission('accounting.banking.manage'), bankController.importStatementLines);
 router.get('/bank-accounts/:id/reconciliation', requirePermission('accounting.banking.manage'), bankController.getReconciliationView);
