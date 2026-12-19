@@ -220,7 +220,7 @@ const billRentalCharge = asyncHandler(async (req, res) => {
 
     const arAccountId = await accountingService.getMappedAccountId(client, req.user.companyId, 'accounts_receivable');
     const rentalIncomeAccountId = await accountingService.getMappedAccountId(client, req.user.companyId, 'rental_income');
-    const glLines = [{ accountId: arAccountId, debit: totalAmount, credit: 0 }, { accountId: rentalIncomeAccountId, debit: 0, credit: amount }];
+    const glLines = [{ accountId: arAccountId, debit: totalAmount, credit: 0, customerId: agreement.rows[0].customer_id }, { accountId: rentalIncomeAccountId, debit: 0, credit: amount }];
     if (taxAmount > 0) {
       const vatAccountId = await accountingService.getMappedAccountId(client, req.user.companyId, 'vat_payable');
       glLines.push({ accountId: vatAccountId, debit: 0, credit: taxAmount });
@@ -571,7 +571,7 @@ const recordRentalPayment = asyncHandler(async (req, res) => {
       description: `Payment received — ${agreement.rows[0].agreement_no} (${agreement.rows[0].customer_name})`,
       lines: [
         { accountId: bankAccount.rows[0].account_id, debit: amount, credit: 0 },
-        { accountId: arAccountId, debit: 0, credit: amount },
+        { accountId: arAccountId, debit: 0, credit: amount, customerId: agreement.rows[0].customer_id },
       ],
     });
 
