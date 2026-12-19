@@ -1,3 +1,5 @@
+import { useTheme } from '../context/ThemeContext';
+
 // A distinctive, hand-drawn hero graphic for the top of the Executive
 // Dashboard — an abstract ascending "growth pulse" rendered as pure SVG,
 // so it stays genuinely crisp at any display resolution (a raster image
@@ -20,8 +22,19 @@ function getTimeGreeting() {
   return { text: 'Good evening', emoji: '🌙' };
 }
 
+// During the Christmas season (when decorations are on) the greeting becomes a festive one.
+function getFestiveGreeting() {
+  const now = new Date();
+  const m = now.getMonth();
+  const d = now.getDate();
+  if (m === 11 && d >= 24 && d <= 26) return { text: 'Merry Christmas', emoji: '🎄' };
+  if ((m === 11 && d >= 31) || (m === 0 && d <= 5)) return { text: 'Happy New Year', emoji: '🎆' };
+  return { text: "Season's greetings", emoji: '🎄' };
+}
+
 export default function DashboardHeroGraphic({ firstName }) {
-  const { text, emoji } = getTimeGreeting();
+  const { festiveActive } = useTheme();
+  const { text, emoji } = festiveActive ? getFestiveGreeting() : getTimeGreeting();
   return (
     <div className="dashboard-hero" aria-hidden="false">
       <svg viewBox="0 0 1200 220" preserveAspectRatio="none" style={{ width: '100%', height: '100%', display: 'block' }} aria-hidden="true">
