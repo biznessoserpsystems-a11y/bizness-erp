@@ -75,10 +75,17 @@ const getOpeningEntry = asyncHandler(async (req, res) => {
   const entry = entryResult.rows[0] || null;
   let lines = [];
   if (entry) {
-    const l = await db.query('SELECT account_id, debit, credit FROM journal_entry_lines WHERE journal_entry_id = $1', [entry.id]);
+    const l = await db.query('SELECT account_id, debit, credit, supplier_id, customer_id FROM journal_entry_lines WHERE journal_entry_id = $1', [entry.id]);
     lines = l.rows;
   }
-  res.json({ entry, lines, legacyRowCount: legacy.rows[0].n });
+  // Which accounts are the Accounts Payable / Receivable control accounts (these accept per-supplier / per-customer balances).
+  const maps = await db.query(
+    `SELECT mapping_key, account_id FROM gl_account_mappings WHERE company_id = $1 AND mapping_key IN ('accounts_payable', 'accounts_receivable')`,
+    [req.user.companyId]
+  );
+  const apAccountId = maps.rows.find((m) => m.mapping_key === 'accounts_payable')?.account_id || null;
+  const arAccountId = maps.rows.find((m) => m.mapping_key === 'accounts_receivable')?.account_id || null;
+  res.json({ entry, lines, legacyRowCount: legacy.rows[0].n, apAccountId, arAccountId });
 });
 
 // PUT /opening-balance-entry  { openingDate, lines: [{ accountId, debit, credit }] }
@@ -88,12 +95,14 @@ const saveOpeningEntry = asyncHandler(async (req, res) => {
   if (!Array.isArray(lines)) throw new ApiError(400, 'lines must be an array');
 
   const used = lines
-    .map((l) => ({ accountId: l.accountId, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 }))
+    .map((l) => ({ accountId: l.accountId, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0, supplierId: l.supplierId || null, customerId: l.customerId || null }))
     .filter((l) => l.debit > 0 || l.credit > 0);
   if (used.length < 2) throw new ApiError(400, 'Enter a balance on at least two accounts');
   if (used.some((l) => l.debit < 0 || l.credit < 0)) throw new ApiError(400, 'Amounts cannot be negative');
   if (used.some((l) => l.debit > 0 && l.credit > 0)) throw new ApiError(400, 'An account line can have a debit or a credit, not both');
-  if (new Set(used.map((l) => l.accountId)).size !== used.length) throw new ApiError(400, 'An account appears more than once');
+  if (used.some((l) => l.supplierId && l.customerId)) throw new ApiError(400, 'A line can belong to a supplier or a customer, not both');
+  // An account may repeat only when each line belongs to a different supplier/customer.
+  if (new Set(used.map((l) => `${l.accountId}|${l.supplierId || ''}|${l.customerId || ''}`)).size !== used.length) throw new ApiError(400, 'An account (or the same supplier/customer) appears more than once');
 
   const totalDebit = used.reduce((s, l) => s + l.debit, 0);
   const totalCredit = used.reduce((s, l) => s + l.credit, 0);
@@ -105,8 +114,20 @@ const saveOpeningEntry = asyncHandler(async (req, res) => {
   try {
     await client.query('BEGIN');
 
-    const owned = await client.query('SELECT id FROM chart_of_accounts WHERE company_id = $1 AND id = ANY($2::uuid[])', [req.user.companyId, used.map((l) => l.accountId)]);
-    if (owned.rows.length !== used.length) throw new ApiError(404, 'One or more accounts were not found');
+    const accountIds = [...new Set(used.map((l) => l.accountId))];
+    const owned = await client.query('SELECT id FROM chart_of_accounts WHERE company_id = $1 AND id = ANY($2::uuid[])', [req.user.companyId, accountIds]);
+    if (owned.rows.length !== accountIds.length) throw new ApiError(404, 'One or more accounts were not found');
+
+    const supplierIds = [...new Set(used.filter((l) => l.supplierId).map((l) => l.supplierId))];
+    if (supplierIds.length) {
+      const sup = await client.query('SELECT id FROM suppliers WHERE company_id = $1 AND id = ANY($2::uuid[])', [req.user.companyId, supplierIds]);
+      if (sup.rows.length !== supplierIds.length) throw new ApiError(404, 'One or more suppliers were not found');
+    }
+    const customerIds = [...new Set(used.filter((l) => l.customerId).map((l) => l.customerId))];
+    if (customerIds.length) {
+      const cus = await client.query('SELECT id FROM customers WHERE company_id = $1 AND id = ANY($2::uuid[])', [req.user.companyId, customerIds]);
+      if (cus.rows.length !== customerIds.length) throw new ApiError(404, 'One or more customers were not found');
+    }
 
     const existing = await client.query(
       `SELECT id FROM journal_entries WHERE company_id = $1 AND reference_type = 'opening_balance' AND status <> 'reversed'`,
@@ -121,10 +142,10 @@ const saveOpeningEntry = asyncHandler(async (req, res) => {
     const entry = await accountingService.postJournalEntry(client, {
       companyId: req.user.companyId, userId: req.user.id, entryDate: String(openingDate).slice(0, 10),
       referenceType: 'opening_balance', description: 'Opening balances', entryNoPrefix: 'OB',
-      lines: used.map((l) => ({ accountId: l.accountId, debit: l.debit, credit: l.credit, description: 'Opening balance' })),
+      lines: used.map((l) => ({ accountId: l.accountId, debit: l.debit, credit: l.credit, description: 'Opening balance', supplierId: l.supplierId, customerId: l.customerId })),
     });
     await client.query('COMMIT');
-    await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'UPDATE', entityType: 'opening_balances', entityId: entry.id, newValues: { openingDate, accounts: used.length }, ip: req.ip });
+    await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'UPDATE', entityType: 'opening_balances', entityId: entry.id, newValues: { openingDate, lines: used.length }, ip: req.ip });
     res.json({ message: 'Opening balances saved', entry });
   } catch (err) {
     await client.query('ROLLBACK');
