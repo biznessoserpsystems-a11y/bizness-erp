@@ -36,6 +36,7 @@ const salesReportRoutes = require('./routes/salesReportRoutes');
 const chartOfAccountsRoutes = require('./routes/chartOfAccountsRoutes');
 const journalRoutes = require('./routes/journalRoutes');
 const ledgerRoutes = require('./routes/ledgerRoutes');
+const dashboardSummaryRoutes = require('./routes/dashboardSummaryRoutes');
 const openingBalanceRoutes = require('./routes/openingBalanceRoutes');
 const bankRoutes = require('./routes/bankRoutes');
 const pettyCashRoutes = require('./routes/pettyCashRoutes');
@@ -158,6 +159,7 @@ app.use('/api', salesReportRoutes);    // /api/sales-reports/*
 app.use('/api', chartOfAccountsRoutes); // /api/chart-of-accounts, /api/gl-mappings
 app.use('/api', journalRoutes);        // /api/journal-entries
 app.use('/api', ledgerRoutes);         // /api/ledger/:accountId, /api/trial-balance
+app.use('/api', dashboardSummaryRoutes); // /api/dashboard/summary
 app.use('/api', openingBalanceRoutes); // /api/opening-balances
 app.use('/api', bankRoutes);           // /api/bank-accounts, /api/bank-statement-lines
 app.use('/api', pettyCashRoutes);      // /api/petty-cash-accounts
