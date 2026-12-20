@@ -1,0 +1,10 @@
+{
+  // Bizness-OS web app (React + Vite single-page app) served from Cloudflare's edge as static assets.
+  "name": "bizness-os",
+  "compatibility_date": "2026-12-20",
+  "assets": {
+    "directory": "./dist",
+    // Any URL that isn't a file (e.g. /accounting/banking) returns index.html so the app's own router handles it.
+    "not_found_handling": "single-page-application"
+  }
+}
