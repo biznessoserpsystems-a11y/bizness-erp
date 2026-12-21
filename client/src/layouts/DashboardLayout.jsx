@@ -6,6 +6,7 @@ import GlobalSearch from '../components/GlobalSearch';
 import QuickCreateMenu from '../components/QuickCreateMenu';
 import HelpMenu from '../components/HelpMenu';
 import UserMenu from '../components/UserMenu';
+import FinancialYearBadge from '../components/FinancialYearBadge';
 import PrintLetterhead from '../components/PrintLetterhead';
 import { IconMenu, IconComms, IconSidebarToggle } from '../components/icons';
 import { Breadcrumb } from '../Style';
@@ -83,6 +84,7 @@ export default function DashboardLayout({ title, subtitle, breadcrumb, actions, 
           <GlobalSearch />
           <div className="topbar-actions">
             {actions}
+            <FinancialYearBadge />
             <QuickCreateMenu />
             <div className="topbar-divider" />
             <div className="topbar-icon-group">
