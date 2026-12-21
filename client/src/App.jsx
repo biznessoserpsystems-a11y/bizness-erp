@@ -4,6 +4,7 @@ import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
+import ExecutiveDashboard from './pages/ExecutiveDashboard';
 import Operations from './pages/Operations';
 import SalesCrm from './pages/SalesCrm';
 import Specialty from './pages/Specialty';
@@ -110,7 +111,8 @@ export default function App() {
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/register" element={<Register />} />
 
-      <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+      <Route path="/" element={<ProtectedRoute><ExecutiveDashboard /></ProtectedRoute>} />
+      <Route path="/dashboard/classic" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
       <Route path="/dashboards/operations" element={<ProtectedRoute><Operations /></ProtectedRoute>} />
       <Route path="/dashboards/sales-crm" element={<ProtectedRoute><SalesCrm /></ProtectedRoute>} />
       <Route path="/dashboards/specialty" element={<ProtectedRoute><Specialty /></ProtectedRoute>} />
