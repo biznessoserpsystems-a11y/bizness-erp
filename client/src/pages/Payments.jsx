@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
+import EntryDateWarning from '../components/EntryDateWarning';
 
 const METHODS = ['cash', 'bank_transfer', 'mobile_money', 'cheque', 'card'];
 
@@ -130,6 +131,7 @@ function PaymentModal({ customers, onClose, onSaved }) {
           <div className="form-group">
             <label>Date received</label>
             <input type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} required />
+            <EntryDateWarning date={paymentDate} />
           </div>
           <div className="form-group">
             <label>Amount received (GHS)</label>

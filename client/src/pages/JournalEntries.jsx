@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
+import EntryDateWarning from '../components/EntryDateWarning';
 import AccountSelect from '../components/AccountSelect';
 import { useToast } from '../context/ToastContext';
 import { useOfflineDraft } from '../hooks/useOfflineDraft';
@@ -192,6 +193,7 @@ function JournalModal({ accounts, onClose, onSaved }) {
           <div className="form-group">
             <label>Date</label>
             <input type="date" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} required />
+            <EntryDateWarning date={entryDate} />
           </div>
           <div className="form-group">
             <label>Description</label>

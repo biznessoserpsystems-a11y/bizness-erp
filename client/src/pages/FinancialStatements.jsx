@@ -5,6 +5,7 @@ import { BarChartWidget, PieChartWidget, KpiGauge } from '../components/charts';
 import { formatAccounting } from '../components/charts/theme';
 import ExportMenu from '../components/ExportMenu';
 import DateRangeFilter, { resolveDateRange } from '../components/DateRangeFilter';
+import { useFinancialYear } from '../context/FinancialYearContext';
 
 const TABS = [
   { key: 'income', label: 'Statement of Profit or Loss' },
@@ -40,7 +41,7 @@ const money = (n) => formatAccounting(n);
 const profitOrLoss = (value, profitLabel, lossLabel) => (Number(value) < 0 ? lossLabel : profitLabel);
 
 function IncomeStatement() {
-  const [rangeMode, setRangeMode] = useState('this_year');
+  const [rangeMode, setRangeMode] = useState('financial_year');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const { from, to } = resolveDateRange(rangeMode, customFrom, customTo);
@@ -141,8 +142,16 @@ function IncomeStatement() {
 }
 
 function BalanceSheet() {
+  const { selected } = useFinancialYear();
   const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10));
   const [data, setData] = useState(null);
+  // Follow the financial year chosen in the top bar: today if it falls inside, else that year's last day.
+  useEffect(() => {
+    if (!selected) return;
+    const t = new Date().toISOString().slice(0, 10);
+    const from = String(selected.start_date).slice(0, 10); const to = String(selected.end_date).slice(0, 10);
+    setAsOf(t >= from && t <= to ? t : to);
+  }, [selected]);
 
   function load() {
     api.get(`/financial-statements/balance-sheet?asOf=${asOf}`).then(({ data }) => setData(data));
@@ -282,7 +291,7 @@ function Ratios() {
 }
 
 function CashFlowStatement() {
-  const [rangeMode, setRangeMode] = useState('this_year');
+  const [rangeMode, setRangeMode] = useState('financial_year');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const { from, to } = resolveDateRange(rangeMode, customFrom, customTo);
@@ -348,7 +357,7 @@ function CashFlowStatement() {
 }
 
 function ChangesInEquity() {
-  const [rangeMode, setRangeMode] = useState('this_year');
+  const [rangeMode, setRangeMode] = useState('financial_year');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const { from, to } = resolveDateRange(rangeMode, customFrom, customTo);

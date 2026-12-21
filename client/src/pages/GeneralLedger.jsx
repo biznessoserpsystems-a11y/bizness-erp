@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
+import { useFinancialYear } from '../context/FinancialYearContext';
 
 export default function GeneralLedger() {
   // The dashboard links here with ?account=<id> to open that account's ledger directly.
@@ -23,7 +24,12 @@ export default function GeneralLedger() {
 
 function TrialBalance() {
   const [data, setData] = useState(null);
+  const { selected: fy, current: fyCurrent } = useFinancialYear();
   const [asOf, setAsOf] = useState('');
+  // Viewing a past year: show the trial balance at that year's end. Otherwise leave it as 'now'.
+  useEffect(() => {
+    if (fy && fyCurrent && fy.id !== fyCurrent.id) setAsOf(String(fy.end_date).slice(0, 10)); else setAsOf('');
+  }, [fy, fyCurrent]);
 
   function load() {
     const q = asOf ? `?asOf=${asOf}` : '';

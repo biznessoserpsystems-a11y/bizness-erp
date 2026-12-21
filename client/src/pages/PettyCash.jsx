@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
+import EntryDateWarning from '../components/EntryDateWarning';
 import AccountSelect from '../components/AccountSelect';
 import { useAuth } from '../context/AuthContext';
 import { BarChartWidget, PieChartWidget, formatMoney } from '../components/charts';
@@ -339,6 +340,7 @@ function VoucherModal({ accountId, expenseAccounts, existing, onClose, onSaved }
           <div className="form-group">
             <label>Date</label>
             <input type="date" value={form.voucherDate} onChange={(e) => setForm((f) => ({ ...f, voucherDate: e.target.value }))} required />
+            <EntryDateWarning date={form.voucherDate} />
           </div>
           <div className="form-group">
             <label>Payee</label>
@@ -407,6 +409,7 @@ function ReceiptModal({ accountId, bankAccounts, existing, onClose, onSaved }) {
           <div className="form-group">
             <label>Date</label>
             <input type="date" value={form.receiptDate} onChange={(e) => setForm((f) => ({ ...f, receiptDate: e.target.value }))} required />
+            <EntryDateWarning date={form.receiptDate} />
           </div>
           <div className="form-group">
             <label>Received from</label>
