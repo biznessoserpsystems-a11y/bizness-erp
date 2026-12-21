@@ -15,6 +15,7 @@ router.get('/fixed-assets/:id', assetController.getAsset);
 router.get('/fixed-assets/:id/assignments', assetController.getAssetAssignmentHistory);
 router.post('/fixed-assets', requirePermission('assets.register.manage'), assetController.createAsset);
 router.patch('/fixed-assets/:id', requirePermission('assets.register.manage'), assetController.updateAsset);
+router.post('/fixed-assets/:id/post-to-ledger', requirePermission('assets.register.manage'), assetController.postAssetToLedger);
 
 router.post('/fixed-assets/depreciation-run', requirePermission('assets.depreciation.run'), assetController.runDepreciationBatch);
 router.post('/fixed-assets/:id/revalue', requirePermission('assets.revaluation.manage'), assetController.revalueAsset);
