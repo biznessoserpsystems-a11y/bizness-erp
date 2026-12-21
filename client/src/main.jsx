@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { AuthProvider } from './context/AuthContext';
+import { FinancialYearProvider } from './context/FinancialYearContext';
 import { ToastProvider } from './context/ToastContext';
 import { ConfirmProvider } from './context/ConfirmContext';
 import { ThemeProvider, ACCENT_PRESETS } from './context/ThemeContext';
@@ -37,8 +38,10 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <ConfirmProvider>
           <ThemeProvider>
             <AuthProvider>
-              <OfflineBanner />
-              <App />
+              <FinancialYearProvider>
+                <OfflineBanner />
+                <App />
+              </FinancialYearProvider>
             </AuthProvider>
           </ThemeProvider>
         </ConfirmProvider>
