@@ -100,16 +100,40 @@ const createCategory = asyncHandler(async (req, res) => {
 
 const updateCategory = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const { name, description, defaultDepreciationMethod, defaultUsefulLifeYears, defaultResidualPct, isActive } = req.body;
+  const { name, description, defaultDepreciationMethod, defaultUsefulLifeYears, defaultResidualPct, isActive,
+    assetAccountId, accumulatedDepreciationAccountId, depreciationExpenseAccountId } = req.body;
+
+  const cur = await db.query('SELECT * FROM asset_categories WHERE id = $1 AND company_id = $2', [id, req.user.companyId]);
+  if (!cur.rows.length) throw new ApiError(404, 'Asset category not found');
+  const c = cur.rows[0];
+
+  const accountsChanging =
+    (assetAccountId && assetAccountId !== c.asset_account_id) ||
+    (accumulatedDepreciationAccountId && accumulatedDepreciationAccountId !== c.accumulated_depreciation_account_id) ||
+    (depreciationExpenseAccountId && depreciationExpenseAccountId !== c.depreciation_expense_account_id);
+  if (accountsChanging) {
+    // Moving accounts once the ledger holds this category's figures would strand those balances.
+    const used = await db.query(
+      `SELECT 1 FROM fixed_assets fa WHERE fa.category_id = $1 AND fa.company_id = $2
+         AND (fa.ledger_posted = TRUE OR EXISTS (SELECT 1 FROM asset_depreciation_entries d WHERE d.asset_id = fa.id)) LIMIT 1`,
+      [id, req.user.companyId]);
+    if (used.rows.length) throw new ApiError(409, 'This category already has assets in the ledger, so its accounts cannot be changed. You can still edit its name, defaults and status.');
+  }
+
   const { rows } = await db.query(
     `UPDATE asset_categories SET name = COALESCE($1,name), description = COALESCE($2,description),
        default_depreciation_method = COALESCE($3,default_depreciation_method),
-       default_useful_life_years = COALESCE($4,default_useful_life_years),
-       default_residual_pct = COALESCE($5,default_residual_pct), is_active = COALESCE($6,is_active)
+       default_useful_life_years = $4,
+       default_residual_pct = COALESCE($5,default_residual_pct), is_active = COALESCE($6,is_active),
+       asset_account_id = COALESCE($9,asset_account_id),
+       accumulated_depreciation_account_id = COALESCE($10,accumulated_depreciation_account_id),
+       depreciation_expense_account_id = COALESCE($11,depreciation_expense_account_id)
      WHERE id = $7 AND company_id = $8 RETURNING *`,
-    [name, description, defaultDepreciationMethod, defaultUsefulLifeYears, defaultResidualPct, isActive, id, req.user.companyId]
+    [name ? String(name).trim() : null, description, defaultDepreciationMethod,
+     defaultUsefulLifeYears === undefined ? c.default_useful_life_years : defaultUsefulLifeYears,
+     defaultResidualPct, isActive, id, req.user.companyId,
+     assetAccountId || null, accumulatedDepreciationAccountId || null, depreciationExpenseAccountId || null]
   );
-  if (!rows.length) throw new ApiError(404, 'Asset category not found');
   await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'UPDATE', entityType: 'asset_category', entityId: id, newValues: req.body, ip: req.ip });
   res.json(rows[0]);
 });
