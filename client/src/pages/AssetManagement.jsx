@@ -631,6 +631,7 @@ function AssetCategories() {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState(null);
 
   function load() {
     setLoading(true);
@@ -646,7 +647,7 @@ function AssetCategories() {
       </div>
       {loading ? <p>Loading...</p> : (
         <table>
-          <thead><tr><th>Name</th><th>Default method</th><th>Default useful life</th><th>Asset account</th><th>Accum. depreciation account</th><th>Expense account</th></tr></thead>
+          <thead><tr><th>Name</th><th>Default method</th><th>Default useful life</th><th>Asset account</th><th>Accum. depreciation account</th><th>Expense account</th><th></th></tr></thead>
           <tbody>
             {categories.map((c) => (
               <tr key={c.id}>
@@ -656,22 +657,31 @@ function AssetCategories() {
                 <td>{c.asset_account_code} — {c.asset_account_name}</td>
                 <td>{c.accum_dep_account_code}</td>
                 <td>{c.expense_account_code}</td>
+                <td><button className="btn btn-secondary btn-sm" onClick={() => setEditing(c)}>Edit</button></td>
               </tr>
             ))}
-            {categories.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>No categories yet.</td></tr>}
+            {categories.length === 0 && <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>No categories yet.</td></tr>}
           </tbody>
         </table>
       )}
       {showModal && <NewCategoryModal onClose={() => setShowModal(false)} onSaved={() => { setShowModal(false); load(); }} />}
+      {editing && <NewCategoryModal category={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
     </div>
   );
 }
 
-function NewCategoryModal({ onClose, onSaved }) {
+function NewCategoryModal({ onClose, onSaved, category }) {
+  const isEdit = !!category;
   const [accounts, setAccounts] = useState([]);
   const [form, setForm] = useState({
-    name: '', description: '', defaultDepreciationMethod: 'straight_line', defaultUsefulLifeYears: '',
-    defaultResidualPct: '0', autoCreateAccounts: true, assetAccountId: '', accumulatedDepreciationAccountId: '', depreciationExpenseAccountId: '',
+    name: category?.name || '', description: category?.description || '',
+    defaultDepreciationMethod: category?.default_depreciation_method || 'straight_line',
+    defaultUsefulLifeYears: category?.default_useful_life_years ?? '',
+    defaultResidualPct: category ? String(category.default_residual_pct ?? 0) : '0',
+    autoCreateAccounts: !isEdit,
+    assetAccountId: category?.asset_account_id || '',
+    accumulatedDepreciationAccountId: category?.accumulated_depreciation_account_id || '',
+    depreciationExpenseAccountId: category?.depreciation_expense_account_id || '',
   });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -687,21 +697,23 @@ function NewCategoryModal({ onClose, onSaved }) {
     e.preventDefault();
     setError(''); setSubmitting(true);
     try {
-      await api.post('/asset-categories', {
+      const body = {
         ...form,
         defaultUsefulLifeYears: form.defaultUsefulLifeYears ? Number(form.defaultUsefulLifeYears) : null,
         defaultResidualPct: Number(form.defaultResidualPct) || 0,
-      });
+      };
+      if (isEdit) await api.patch(`/asset-categories/${category.id}`, body);
+      else await api.post('/asset-categories', body);
       onSaved();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to create category');
+      setError(err.response?.data?.error || isEdit ? 'Failed to save category' : 'Failed to create category');
     } finally { setSubmitting(false); }
   }
 
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
-        <h2>New asset category</h2>
+        <h2>{isEdit ? 'Edit asset category' : 'New asset category'}</h2>
         <form onSubmit={handleSubmit}>
           <label>Name</label>
           <input required value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Motor Vehicles" />
@@ -726,10 +738,13 @@ function NewCategoryModal({ onClose, onSaved }) {
             </div>
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-            <input type="checkbox" checked={form.autoCreateAccounts} onChange={(e) => set('autoCreateAccounts', e.target.checked)} />
-            Create this category's ledger accounts for me (recommended)
-          </label>
+          {!isEdit && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+              <input type="checkbox" checked={form.autoCreateAccounts} onChange={(e) => set('autoCreateAccounts', e.target.checked)} />
+              Create this category's ledger accounts for me (recommended)
+            </label>
+          )}
+          {isEdit && <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '8px 0' }}>Ledger accounts can be changed only while no asset in this category has been posted to the ledger or depreciated.</p>}
           {form.autoCreateAccounts ? (
             <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 12px' }}>
               Adds three accounts to the Chart of Accounts: the category's cost account under Fixed Assets, its accumulated depreciation under Accumulated Depreciation, and its depreciation expense. For land, set the residual to 100% so it is not depreciated.
@@ -757,7 +772,7 @@ function NewCategoryModal({ onClose, onSaved }) {
           {error && <p style={{ color: 'var(--color-danger)' }}>{error}</p>}
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : 'Create category'}</button>
+            <button type="submit" className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : (isEdit ? 'Save changes' : 'Create category')}</button>
           </div>
         </form>
       </div>
