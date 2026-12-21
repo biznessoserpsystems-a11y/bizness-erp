@@ -7,9 +7,14 @@ const PRESETS = [
   { key: 'last_3_months', label: 'Last 3 months' },
   { key: 'last_6_months', label: 'Last 6 months' },
   { key: 'this_quarter', label: 'This quarter' },
-  { key: 'this_year', label: 'This year' },
+  { key: 'financial_year', label: 'Financial year' },
+  { key: 'this_year', label: 'This calendar year' },
   { key: 'custom', label: 'Custom range' },
 ];
+
+// Set by FinancialYearContext: the financial year chosen in the top bar ({ name, from, to }).
+let activeFinancialYear = null;
+export function setActiveFinancialYear(fy) { activeFinancialYear = fy; }
 
 function fmt(d) {
   return d.toISOString().slice(0, 10);
@@ -50,6 +55,10 @@ export function resolveDateRange(mode, customFrom, customTo) {
       const qStartMonth = Math.floor(now.getMonth() / 3) * 3;
       const from = new Date(now.getFullYear(), qStartMonth, 1);
       return { from: fmt(from), to: fmt(endOfToday) };
+    }
+    case 'financial_year': {
+      if (activeFinancialYear) return { from: activeFinancialYear.from, to: activeFinancialYear.to };
+      return { from: fmt(new Date(now.getFullYear(), 0, 1)), to: fmt(endOfToday) };
     }
     case 'this_year': {
       const from = new Date(now.getFullYear(), 0, 1);
@@ -108,7 +117,8 @@ export default function DateRangeFilter({ mode, onModeChange, customFrom, custom
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const currentLabel = PRESETS.find((p) => p.key === mode)?.label || 'Last 6 months';
+  const base = PRESETS.find((p) => p.key === mode)?.label || 'Last 6 months';
+  const currentLabel = mode === 'financial_year' && activeFinancialYear ? activeFinancialYear.name : base;
 
   return (
     <div ref={ref} className="dropdown-anchor" style={{ display: 'inline-block' }}>
