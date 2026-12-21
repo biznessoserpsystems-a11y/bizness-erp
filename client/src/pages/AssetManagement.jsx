@@ -90,7 +90,7 @@ function AssetRegister({ onSelect }) {
             {assets.map((a) => (
               <tr key={a.id} style={{ cursor: 'pointer' }} onClick={() => onSelect(a.id)}>
                 <td>{a.asset_code}</td>
-                <td>{a.name}</td>
+                <td>{a.name}{a.ledger_posted === false && a.status !== 'disposed' && <span className="badge badge-warning" style={{ marginLeft: 8 }} title="Not in the general ledger yet. Open the asset and choose Post to ledger.">Not in ledger</span>}</td>
                 <td>{a.category_name}</td>
                 <td>{GHS(a.cost)}</td>
                 <td>{GHS(a.accumulated_depreciation)}</td>
@@ -114,7 +114,8 @@ function NewAssetModal({ onClose, onSaved }) {
     categoryId: '', assetCode: '', name: '', description: '', serialNumber: '', location: '', custodian: '',
     acquisitionDate: new Date().toISOString().slice(0, 10), cost: '', residualValue: '0',
     depreciationMethod: '', usefulLifeYears: '', reducingBalanceRate: '', totalEstimatedUnits: '',
-    depreciationStartDate: '', postAcquisition: true, paymentSource: 'cash_default',
+    depreciationStartDate: '', ledgerMode: 'purchase', paymentSource: 'cash_default',
+    openingDate: '', openingAccumulatedDepreciation: '',
   });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -144,7 +145,11 @@ function NewAssetModal({ onClose, onSaved }) {
         usefulLifeYears: form.usefulLifeYears ? Number(form.usefulLifeYears) : null,
         reducingBalanceRate: form.reducingBalanceRate ? Number(form.reducingBalanceRate) : null,
         totalEstimatedUnits: form.totalEstimatedUnits ? Number(form.totalEstimatedUnits) : null,
-        depreciationStartDate: form.depreciationStartDate || form.acquisitionDate,
+        depreciationStartDate: form.depreciationStartDate || (form.ledgerMode === 'existing' ? undefined : form.acquisitionDate),
+        postAcquisition: form.ledgerMode === 'purchase',
+        existingAsset: form.ledgerMode === 'existing',
+        openingDate: form.ledgerMode === 'existing' ? form.openingDate : undefined,
+        openingAccumulatedDepreciation: form.ledgerMode === 'existing' ? Number(form.openingAccumulatedDepreciation) || 0 : undefined,
       });
       onSaved();
     } catch (err) {
@@ -238,11 +243,30 @@ function NewAssetModal({ onClose, onSaved }) {
             </div>
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-            <input type="checkbox" checked={form.postAcquisition} onChange={(e) => set('postAcquisition', e.target.checked)} />
-            Post the acquisition to the general ledger now
-          </label>
-          {form.postAcquisition && (
+          <label style={{ marginTop: 8 }}>How should this asset reach the ledger?</label>
+          <select value={form.ledgerMode} onChange={(e) => set('ledgerMode', e.target.value)}>
+            <option value="purchase">I am buying it now (post the purchase)</option>
+            <option value="existing">I already owned it before using the system (opening balance)</option>
+            <option value="none">Register only, post to the ledger later</option>
+          </select>
+          {form.ledgerMode === 'existing' && (
+            <>
+              <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 8px' }}>
+                The cost, and any depreciation already charged, go into your opening balances, balanced against Retained Earnings. No cash or bank is touched. Depreciation resumes the day after the opening date.
+              </p>
+              <div style={{ display: 'flex', gap: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <label>Opening balance date</label>
+                  <input type="date" required value={form.openingDate} onChange={(e) => set('openingDate', e.target.value)} />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label>Accumulated depreciation to date (GHS)</label>
+                  <input type="number" step="0.01" min="0" value={form.openingAccumulatedDepreciation} onChange={(e) => set('openingAccumulatedDepreciation', e.target.value)} placeholder="0.00" />
+                </div>
+              </div>
+            </>
+          )}
+          {form.ledgerMode === 'purchase' && (
             <>
               <label>Paid via</label>
               <select value={form.paymentSource} onChange={(e) => set('paymentSource', e.target.value)}>
@@ -270,6 +294,7 @@ function AssetDetail({ assetId, onBack }) {
   const [loading, setLoading] = useState(true);
   const [activeModal, setActiveModal] = useState(null); // 'revalue' | 'impair' | 'dispose'
   const [assignments, setAssignments] = useState(null);
+  const [showPost, setShowPost] = useState(false);
 
   function load() {
     setLoading(true);
@@ -286,6 +311,19 @@ function AssetDetail({ assetId, onBack }) {
   return (
     <div>
       <button className="btn btn-secondary btn-sm" style={{ marginBottom: 16 }} onClick={onBack}>← Back to register</button>
+
+      {asset.ledger_posted === false && !disposed && (
+        <div className="card" style={{ borderColor: 'var(--color-warning-border)', background: 'var(--color-warning-bg)' }}>
+          <div className="card-header">
+            <div>
+              <h2 style={{ marginBottom: 4 }}>Not in the general ledger yet</h2>
+              <p style={{ margin: 0, fontSize: 13 }}>This asset is in the register, but its cost is not in the ledger, so the Trial Balance and Balance Sheet don't include it. If you already owned it before using the system, post it to your opening balances.</p>
+            </div>
+            <button className="btn btn-primary" style={{ width: 'auto' }} onClick={() => setShowPost(true)}>Post to ledger</button>
+          </div>
+        </div>
+      )}
+      {showPost && <PostToLedgerModal asset={asset} onClose={() => setShowPost(false)} onPosted={() => { setShowPost(false); load(); }} />}
 
       <div className="card">
         <div className="card-header">
@@ -390,6 +428,47 @@ function AssetDetail({ assetId, onBack }) {
       {activeModal === 'revalue' && <RevalueModal asset={asset} onClose={() => setActiveModal(null)} onSaved={() => { setActiveModal(null); load(); }} />}
       {activeModal === 'impair' && <ImpairModal asset={asset} onClose={() => setActiveModal(null)} onSaved={() => { setActiveModal(null); load(); }} />}
       {activeModal === 'dispose' && <DisposeModal asset={asset} onClose={() => setActiveModal(null)} onSaved={() => { setActiveModal(null); load(); }} />}
+    </div>
+  );
+}
+
+function PostToLedgerModal({ asset, onClose, onPosted }) {
+  const [openingDate, setOpeningDate] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError(''); setSubmitting(true);
+    try {
+      const { data } = await api.post(`/fixed-assets/${asset.id}/post-to-ledger`, { openingDate });
+      if (data.usedExistingDate) window.alert(`Posted. Your company already has opening balances dated ${data.openingDate}, so this asset was added to that date.`);
+      onPosted();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to post the asset');
+    } finally { setSubmitting(false); }
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+        <h2>Post {asset.asset_code} to the ledger</h2>
+        <p style={{ fontSize: 13 }}>
+          Debits the category's cost account with {GHS(asset.cost)}
+          {Number(asset.accumulated_depreciation) > 0 ? ` and credits its accumulated depreciation with ${GHS(asset.accumulated_depreciation)}` : ''},
+          balanced against Retained Earnings in your opening balances. No cash or bank is touched.
+        </p>
+        <form onSubmit={handleSubmit}>
+          <label>Opening balance date</label>
+          <input type="date" required value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} />
+          <p style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Use the day before you started recording in the system. If opening balances already exist, their date is used.</p>
+          {error && <p style={{ color: 'var(--color-danger)' }}>{error}</p>}
+          <div className="modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={submitting}>{submitting ? 'Posting...' : 'Post to ledger'}</button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }
@@ -592,7 +671,7 @@ function NewCategoryModal({ onClose, onSaved }) {
   const [accounts, setAccounts] = useState([]);
   const [form, setForm] = useState({
     name: '', description: '', defaultDepreciationMethod: 'straight_line', defaultUsefulLifeYears: '',
-    defaultResidualPct: '0', assetAccountId: '', accumulatedDepreciationAccountId: '', depreciationExpenseAccountId: '',
+    defaultResidualPct: '0', autoCreateAccounts: true, assetAccountId: '', accumulatedDepreciationAccountId: '', depreciationExpenseAccountId: '',
   });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -647,6 +726,15 @@ function NewCategoryModal({ onClose, onSaved }) {
             </div>
           </div>
 
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+            <input type="checkbox" checked={form.autoCreateAccounts} onChange={(e) => set('autoCreateAccounts', e.target.checked)} />
+            Create this category's ledger accounts for me (recommended)
+          </label>
+          {form.autoCreateAccounts ? (
+            <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 12px' }}>
+              Adds three accounts to the Chart of Accounts: the category's cost account under Fixed Assets, its accumulated depreciation under Accumulated Depreciation, and its depreciation expense. For land, set the residual to 100% so it is not depreciated.
+            </p>
+          ) : (<>
           <label>Asset (cost) account</label>
           <select required value={form.assetAccountId} onChange={(e) => set('assetAccountId', e.target.value)}>
             <option value="">Select...</option>
@@ -664,6 +752,7 @@ function NewCategoryModal({ onClose, onSaved }) {
             <option value="">Select...</option>
             {expenseAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
           </select>
+          </>)}
 
           {error && <p style={{ color: 'var(--color-danger)' }}>{error}</p>}
           <div className="modal-actions">
