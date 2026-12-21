@@ -3,6 +3,7 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { recordAudit } = require('../middleware/auditLog');
 const accountingService = require('../services/accountingService');
+const { addDeltasToOpeningEntry } = require('./openingBalanceController');
 const assetService = require('../services/assetService');
 
 // ================== Asset Categories ==================
@@ -21,21 +22,80 @@ const listCategories = asyncHandler(async (req, res) => {
   res.json(rows);
 });
 
-const createCategory = asyncHandler(async (req, res) => {
-  const { name, description, defaultDepreciationMethod, defaultUsefulLifeYears, defaultResidualPct,
-    assetAccountId, accumulatedDepreciationAccountId, depreciationExpenseAccountId } = req.body;
-  if (!name || !assetAccountId || !accumulatedDepreciationAccountId || !depreciationExpenseAccountId) {
-    throw new ApiError(400, 'name, assetAccountId, accumulatedDepreciationAccountId, and depreciationExpenseAccountId are required');
+// Creates a sub-account (e.g. 1500-01) under a parent account.
+async function createChildAccount(client, companyId, parent, { name, type, subtype, normalBalance }) {
+  let n = 1;
+  let code;
+  for (;;) {
+    code = `${parent.account_code}-${String(n).padStart(2, '0')}`;
+    const taken = await client.query('SELECT 1 FROM chart_of_accounts WHERE company_id = $1 AND account_code = $2', [companyId, code]);
+    if (!taken.rows.length) break;
+    n += 1;
   }
-  const { rows } = await db.query(
+  const { rows } = await client.query(
+    `INSERT INTO chart_of_accounts (company_id, account_code, account_name, account_type, account_subtype, normal_balance, parent_account_id, description)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'Created automatically from Asset Management') RETURNING id`,
+    [companyId, code, name, type, subtype, normalBalance, parent.id]
+  );
+  return rows[0].id;
+}
+
+async function findAccountByCode(client, companyId, code) {
+  const r = await client.query('SELECT id, account_code FROM chart_of_accounts WHERE company_id = $1 AND account_code = $2', [companyId, code]);
+  return r.rows[0] || null;
+}
+
+// The three ledger accounts every asset category needs, created under Fixed Assets (1500),
+// Accumulated Depreciation (1510) and the depreciation expense account (mapped, else 6050).
+async function createCategoryAccounts(client, companyId, categoryName) {
+  const costParent = await findAccountByCode(client, companyId, '1500');
+  const accumParent = await findAccountByCode(client, companyId, '1510');
+  let expenseParent = null;
+  try {
+    const mapped = await accountingService.getMappedAccountId(client, companyId, 'depreciation_expense');
+    const r = await client.query('SELECT id, account_code FROM chart_of_accounts WHERE id = $1', [mapped]);
+    expenseParent = r.rows[0] || null;
+  } catch { expenseParent = await findAccountByCode(client, companyId, '6050'); }
+  if (!costParent || !accumParent || !expenseParent) {
+    throw new ApiError(400, 'Fixed Assets (1500), Accumulated Depreciation (1510) and Depreciation Expense accounts are needed to create category accounts automatically. Add them in the Chart of Accounts, or choose accounts yourself.');
+  }
+  return {
+    assetAccountId: await createChildAccount(client, companyId, costParent, { name: categoryName, type: 'asset', subtype: 'fixed_asset', normalBalance: 'debit' }),
+    accumulatedDepreciationAccountId: await createChildAccount(client, companyId, accumParent, { name: `Accumulated Depreciation – ${categoryName}`, type: 'asset', subtype: 'fixed_asset', normalBalance: 'credit' }),
+    depreciationExpenseAccountId: await createChildAccount(client, companyId, expenseParent, { name: `Depreciation Expense – ${categoryName}`, type: 'expense', subtype: 'operating_expense', normalBalance: 'debit' }),
+  };
+}
+
+// POST /asset-categories — with autoCreateAccounts, the category gets its own three ledger accounts.
+const createCategory = asyncHandler(async (req, res) => {
+  const { name, description, defaultDepreciationMethod, defaultUsefulLifeYears, defaultResidualPct, autoCreateAccounts } = req.body;
+  let { assetAccountId, accumulatedDepreciationAccountId, depreciationExpenseAccountId } = req.body;
+  if (!name || !String(name).trim()) throw new ApiError(400, 'name is required');
+  if (!autoCreateAccounts && (!assetAccountId || !accumulatedDepreciationAccountId || !depreciationExpenseAccountId)) {
+    throw new ApiError(400, 'Choose the three ledger accounts, or let the system create them');
+  }
+  const client = await db.getClient();
+  try {
+    await client.query('BEGIN');
+    if (autoCreateAccounts) {
+      ({ assetAccountId, accumulatedDepreciationAccountId, depreciationExpenseAccountId } = await createCategoryAccounts(client, req.user.companyId, String(name).trim()));
+    }
+    const { rows } = await client.query(
     `INSERT INTO asset_categories (company_id, name, description, default_depreciation_method, default_useful_life_years,
        default_residual_pct, asset_account_id, accumulated_depreciation_account_id, depreciation_expense_account_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-    [req.user.companyId, name, description || null, defaultDepreciationMethod || 'straight_line', defaultUsefulLifeYears || null,
+    [req.user.companyId, String(name).trim(), description || null, defaultDepreciationMethod || 'straight_line', defaultUsefulLifeYears || null,
      defaultResidualPct || 0, assetAccountId, accumulatedDepreciationAccountId, depreciationExpenseAccountId]
-  );
-  await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'CREATE', entityType: 'asset_category', entityId: rows[0].id, newValues: req.body, ip: req.ip });
-  res.status(201).json(rows[0]);
+    );
+    await client.query('COMMIT');
+    await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'CREATE', entityType: 'asset_category', entityId: rows[0].id, newValues: req.body, ip: req.ip });
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 });
 
 const updateCategory = asyncHandler(async (req, res) => {
@@ -132,10 +192,17 @@ const createAsset = asyncHandler(async (req, res) => {
     acquisitionDate, cost, residualValue, depreciationMethod, usefulLifeYears, reducingBalanceRate, totalEstimatedUnits,
     depreciationStartDate, status,
     postAcquisition, paymentSource, paymentAccountId,
+    existingAsset, openingDate, openingAccumulatedDepreciation,
   } = req.body;
 
   if (!categoryId || !assetCode || !name || !acquisitionDate || cost == null) {
     throw new ApiError(400, 'categoryId, assetCode, name, acquisitionDate, and cost are required');
+  }
+
+  const openingAccum = Number(openingAccumulatedDepreciation) || 0;
+  if (existingAsset) {
+    if (!openingDate) throw new ApiError(400, 'openingDate is required for an asset you already owned');
+    if (openingAccum < 0 || openingAccum > Number(cost)) throw new ApiError(400, 'Accumulated depreciation must be between 0 and the cost');
   }
 
   const existing = await db.query('SELECT id FROM fixed_assets WHERE company_id = $1 AND asset_code = $2', [req.user.companyId, assetCode]);
@@ -162,7 +229,21 @@ const createAsset = asyncHandler(async (req, res) => {
     const asset = rows[0];
 
     let journalEntry = null;
-    if (postAcquisition) {
+    if (existingAsset) {
+      // Already owned before the system: post cost (and depreciation to date) into the opening balances,
+      // balanced against Retained Earnings, rather than crediting cash.
+      const cat = category.rows[0];
+      const deltas = [{ accountId: cat.asset_account_id, debit: Number(cost), credit: 0 }];
+      if (openingAccum > 0) deltas.push({ accountId: cat.accumulated_depreciation_account_id, debit: 0, credit: openingAccum });
+      const opening = await addDeltasToOpeningEntry(client, { companyId: req.user.companyId, userId: req.user.id, openingDate, deltas });
+      journalEntry = opening.entry;
+      // Depreciation resumes the day after the opening date unless a start date was chosen.
+      const resume = depreciationStartDate || new Date(new Date(`${opening.openingDate}T00:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
+      await client.query(
+        `UPDATE fixed_assets SET accumulated_depreciation = $1, depreciation_start_date = $2, ledger_posted = TRUE WHERE id = $3`,
+        [openingAccum, resume, asset.id]
+      );
+    } else if (postAcquisition) {
       const creditAccountId = paymentAccountId || await accountingService.getMappedAccountId(
         client, req.user.companyId, paymentSource === 'accounts_payable' ? 'accounts_payable' : 'cash_default'
       );
@@ -175,11 +256,47 @@ const createAsset = asyncHandler(async (req, res) => {
         ],
         entryNoPrefix: 'ASSET',
       });
+      await client.query('UPDATE fixed_assets SET ledger_posted = TRUE WHERE id = $1', [asset.id]);
     }
 
+    const fresh = await client.query('SELECT * FROM fixed_assets WHERE id = $1', [asset.id]);
     await client.query('COMMIT');
     await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'CREATE', entityType: 'fixed_asset', entityId: asset.id, newValues: req.body, ip: req.ip });
-    res.status(201).json({ ...asset, journalEntry });
+    res.status(201).json({ ...fresh.rows[0], journalEntry });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+});
+
+// POST /fixed-assets/:id/post-to-ledger  { openingDate }
+// For an asset that is in the register but not in the ledger: posts its cost (and depreciation to date)
+// into the opening balances. Refuses an asset that is already posted, so nothing is ever counted twice.
+const postAssetToLedger = asyncHandler(async (req, res) => {
+  const { openingDate } = req.body;
+  if (!openingDate) throw new ApiError(400, 'openingDate is required');
+  const client = await db.getClient();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      `SELECT fa.*, c.asset_account_id, c.accumulated_depreciation_account_id
+       FROM fixed_assets fa JOIN asset_categories c ON c.id = fa.category_id
+       WHERE fa.id = $1 AND fa.company_id = $2 FOR UPDATE OF fa`, [req.params.id, req.user.companyId]);
+    if (!found.rows.length) throw new ApiError(404, 'Asset not found');
+    const asset = found.rows[0];
+    if (asset.ledger_posted) throw new ApiError(409, 'This asset is already in the ledger');
+    if (asset.status === 'disposed') throw new ApiError(400, 'A disposed asset cannot be posted');
+    if (Number(asset.accumulated_impairment) > 0) throw new ApiError(400, 'This asset has impairment recorded. Enter it through the Opening Balances page.');
+
+    const deltas = [{ accountId: asset.asset_account_id, debit: Number(asset.cost), credit: 0 }];
+    if (Number(asset.accumulated_depreciation) > 0) deltas.push({ accountId: asset.accumulated_depreciation_account_id, debit: 0, credit: Number(asset.accumulated_depreciation) });
+    const opening = await addDeltasToOpeningEntry(client, { companyId: req.user.companyId, userId: req.user.id, openingDate, deltas });
+    await client.query('UPDATE fixed_assets SET ledger_posted = TRUE, updated_at = NOW() WHERE id = $1', [asset.id]);
+    await client.query('COMMIT');
+    await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'UPDATE', entityType: 'fixed_asset', entityId: asset.id, newValues: { postedToLedger: true, openingDate: opening.openingDate }, ip: req.ip });
+    res.json({ posted: true, openingDate: opening.openingDate, usedExistingDate: opening.usedExistingDate, entryNo: opening.entry.entry_no });
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -476,7 +593,7 @@ const assignmentSummaryReport = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
-  listCategories, createCategory, updateCategory,
+  listCategories, createCategory, updateCategory, postAssetToLedger,
   listAssets, getAsset, createAsset, updateAsset,
   runDepreciationBatch, revalueAsset, assessImpairment, disposeAsset,
   assetRegisterReport, depreciationHistoryReport, disposalsReport,

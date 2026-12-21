@@ -155,4 +155,92 @@ const saveOpeningEntry = asyncHandler(async (req, res) => {
   }
 });
 
-module.exports = { listOpeningBalances, setOpeningBalances, getOpeningEntry, saveOpeningEntry };
+/**
+ * Adds one account's opening balance to the company's single opening entry (creating it if there
+ * isn't one yet), balanced against Retained Earnings. Used when a bank account is created with an
+ * opening balance. `amount` > 0 is a debit on the account (money held), < 0 a credit (overdraft).
+ * Runs inside the caller's transaction. Returns { entry, openingDate, usedExistingDate }.
+ */
+async function addAccountToOpeningEntry(client, { companyId, userId, accountId, amount, openingDate }) {
+  const equityId = await accountingService.getMappedAccountId(client, companyId, 'retained_earnings');
+
+  const existing = await client.query(
+    `SELECT *, to_char(entry_date, 'YYYY-MM-DD') AS entry_date_text FROM journal_entries WHERE company_id = $1 AND reference_type = 'opening_balance' AND status <> 'reversed' ORDER BY created_at DESC`,
+    [companyId]
+  );
+  // key -> { accountId, debit, credit, supplierId, customerId }
+  const lines = [];
+  for (const e of existing.rows) {
+    const l = await client.query('SELECT account_id, debit, credit, supplier_id, customer_id FROM journal_entry_lines WHERE journal_entry_id = $1', [e.id]);
+    for (const r of l.rows) lines.push({ accountId: r.account_id, debit: Number(r.debit), credit: Number(r.credit), supplierId: r.supplier_id, customerId: r.customer_id });
+  }
+  const date = existing.rows.length ? existing.rows[0].entry_date_text : String(openingDate).slice(0, 10);
+
+  // This account's balance replaces anything already entered for it.
+  const kept = lines.filter((l) => !(l.accountId === accountId && !l.supplierId && !l.customerId));
+  const abs = Math.round(Math.abs(amount) * 100) / 100;
+  kept.push({ accountId, debit: amount > 0 ? abs : 0, credit: amount < 0 ? abs : 0, supplierId: null, customerId: null });
+
+  // Fold the balancing figure into a single Retained Earnings line.
+  const others = kept.filter((l) => !(l.accountId === equityId && !l.supplierId && !l.customerId));
+  const totalDebit = others.reduce((s, l) => s + l.debit, 0);
+  const totalCredit = others.reduce((s, l) => s + l.credit, 0);
+  const plug = Math.round((totalDebit - totalCredit) * 100) / 100; // >0 -> credit equity
+  if (plug > 0) others.push({ accountId: equityId, debit: 0, credit: plug, supplierId: null, customerId: null });
+  else if (plug < 0) others.push({ accountId: equityId, debit: -plug, credit: 0, supplierId: null, customerId: null });
+
+  for (const e of existing.rows) {
+    await accountingService.reverseJournalEntry(client, { companyId, userId, journalEntryId: e.id, reason: 'Replaced by updated opening balances' });
+  }
+  const entry = await accountingService.postJournalEntry(client, {
+    companyId, userId, entryDate: date, referenceType: 'opening_balance', description: 'Opening balances', entryNoPrefix: 'OB',
+    lines: others.map((l) => ({ accountId: l.accountId, debit: l.debit, credit: l.credit, description: 'Opening balance', supplierId: l.supplierId, customerId: l.customerId })),
+  });
+  return { entry, openingDate: date, usedExistingDate: existing.rows.length > 0 && date !== String(openingDate).slice(0, 10) };
+}
+
+/**
+ * Adds amounts to the company's single opening entry (creating it if there isn't one yet) and
+ * re-balances it against Retained Earnings. Unlike addAccountToOpeningEntry this ADDS to what an
+ * account already holds, so several assets of one category accumulate on the same account.
+ * deltas: [{ accountId, debit, credit }]. Runs inside the caller's transaction.
+ */
+async function addDeltasToOpeningEntry(client, { companyId, userId, openingDate, deltas }) {
+  const equityId = await accountingService.getMappedAccountId(client, companyId, 'retained_earnings');
+  const existing = await client.query(
+    `SELECT *, to_char(entry_date, 'YYYY-MM-DD') AS entry_date_text FROM journal_entries WHERE company_id = $1 AND reference_type = 'opening_balance' AND status <> 'reversed' ORDER BY created_at DESC`,
+    [companyId]
+  );
+  const lines = [];
+  for (const e of existing.rows) {
+    const l = await client.query('SELECT account_id, debit, credit, supplier_id, customer_id FROM journal_entry_lines WHERE journal_entry_id = $1', [e.id]);
+    for (const r of l.rows) lines.push({ accountId: r.account_id, debit: Number(r.debit), credit: Number(r.credit), supplierId: r.supplier_id, customerId: r.customer_id });
+  }
+  const date = existing.rows.length ? existing.rows[0].entry_date_text : String(openingDate).slice(0, 10);
+
+  for (const d of deltas) {
+    const idx = lines.findIndex((l) => l.accountId === d.accountId && !l.supplierId && !l.customerId);
+    if (idx === -1) {
+      lines.push({ accountId: d.accountId, debit: Number(d.debit) || 0, credit: Number(d.credit) || 0, supplierId: null, customerId: null });
+    } else {
+      const net = (lines[idx].debit - lines[idx].credit) + ((Number(d.debit) || 0) - (Number(d.credit) || 0));
+      lines[idx] = { ...lines[idx], debit: net > 0 ? Math.round(net * 100) / 100 : 0, credit: net < 0 ? Math.round(-net * 100) / 100 : 0 };
+    }
+  }
+
+  const others = lines.filter((l) => !(l.accountId === equityId && !l.supplierId && !l.customerId) && (l.debit > 0 || l.credit > 0));
+  const plug = Math.round((others.reduce((s, l) => s + l.debit, 0) - others.reduce((s, l) => s + l.credit, 0)) * 100) / 100;
+  if (plug > 0) others.push({ accountId: equityId, debit: 0, credit: plug, supplierId: null, customerId: null });
+  else if (plug < 0) others.push({ accountId: equityId, debit: -plug, credit: 0, supplierId: null, customerId: null });
+
+  for (const e of existing.rows) {
+    await accountingService.reverseJournalEntry(client, { companyId, userId, journalEntryId: e.id, reason: 'Replaced by updated opening balances' });
+  }
+  const entry = await accountingService.postJournalEntry(client, {
+    companyId, userId, entryDate: date, referenceType: 'opening_balance', description: 'Opening balances', entryNoPrefix: 'OB',
+    lines: others.map((l) => ({ accountId: l.accountId, debit: l.debit, credit: l.credit, description: 'Opening balance', supplierId: l.supplierId, customerId: l.customerId })),
+  });
+  return { entry, openingDate: date, usedExistingDate: existing.rows.length > 0 && date !== String(openingDate).slice(0, 10) };
+}
+
+module.exports = { listOpeningBalances, setOpeningBalances, getOpeningEntry, saveOpeningEntry, addAccountToOpeningEntry, addDeltasToOpeningEntry };
