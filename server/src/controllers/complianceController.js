@@ -2,10 +2,9 @@ const db = require('../config/db');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { recordAudit } = require('../middleware/auditLog');
+const categories = require('../services/complianceCategories');
 
-const DOC_TYPES = ['work_permit', 'professional_license', 'ssnit_certificate', 'background_check', 'drug_test', 'business_license', 'other'];
 const DOC_STATUSES = ['active', 'pending_renewal', 'revoked'];
-const INCIDENT_TYPES = ['grievance', 'disciplinary', 'safety_incident', 'harassment_complaint', 'other'];
 const SEVERITIES = ['low', 'medium', 'high'];
 const INCIDENT_STATUSES = ['open', 'investigating', 'resolved', 'closed'];
 
@@ -68,7 +67,7 @@ const listComplianceDocuments = asyncHandler(async (req, res) => {
 const createComplianceDocument = asyncHandler(async (req, res) => {
   const { employeeId, documentType, documentName, issuingAuthority, issueDate, expiryDate, notes } = req.body;
   if (!documentType || !documentName) throw new ApiError(400, 'documentType and documentName are required');
-  if (!DOC_TYPES.includes(documentType)) throw new ApiError(400, `documentType must be one of: ${DOC_TYPES.join(', ')}`);
+  await categories.assertValid(req.user.companyId, 'document', documentType);
 
   const { rows } = await db.query(
     `INSERT INTO compliance_documents (company_id, employee_id, document_type, document_name, issuing_authority, issue_date, expiry_date, notes, created_by)
@@ -82,19 +81,35 @@ const createComplianceDocument = asyncHandler(async (req, res) => {
 // PATCH /compliance-documents/:id
 const updateComplianceDocument = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const { documentName, issuingAuthority, issueDate, expiryDate, status, notes } = req.body;
+  const { documentType, documentName, issuingAuthority, issueDate, expiryDate, status, notes } = req.body;
   if (status && !DOC_STATUSES.includes(status)) throw new ApiError(400, `status must be one of: ${DOC_STATUSES.join(', ')}`);
+  const cur = await db.query('SELECT document_type FROM compliance_documents WHERE id = $1 AND company_id = $2', [id, req.user.companyId]);
+  if (!cur.rows.length) throw new ApiError(404, 'Compliance document not found');
+  await categories.assertValid(req.user.companyId, 'document', documentType, cur.rows[0].document_type);
+  const setEmployee = Object.prototype.hasOwnProperty.call(req.body, 'employeeId');
 
   const { rows } = await db.query(
     `UPDATE compliance_documents SET
-       document_name = COALESCE($1, document_name), issuing_authority = COALESCE($2, issuing_authority),
-       issue_date = COALESCE($3, issue_date), expiry_date = COALESCE($4, expiry_date),
-       status = COALESCE($5, status), notes = COALESCE($6, notes), updated_at = NOW()
-     WHERE id = $7 AND company_id = $8 RETURNING *`,
-    [documentName, issuingAuthority, issueDate, expiryDate, status, notes, id, req.user.companyId]
+       document_type = COALESCE($1, document_type), document_name = COALESCE($2, document_name), issuing_authority = COALESCE($3, issuing_authority),
+       issue_date = COALESCE($4, issue_date), expiry_date = COALESCE($5, expiry_date),
+       status = COALESCE($6, status), notes = COALESCE($7, notes),
+       employee_id = CASE WHEN $8::boolean THEN $9::uuid ELSE employee_id END, updated_at = NOW()
+     WHERE id = $10 AND company_id = $11 RETURNING *`,
+    [documentType, documentName, issuingAuthority, issueDate, expiryDate, status, notes, setEmployee, req.body.employeeId || null, id, req.user.companyId]
   );
-  if (!rows.length) throw new ApiError(404, 'Compliance document not found');
+  await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'UPDATE', entityType: 'compliance_document', entityId: id, newValues: req.body, ip: req.ip });
   res.json(rows[0]);
+});
+
+// DELETE /compliance-documents/:id — refused while the document still has files attached
+const deleteComplianceDocument = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const files = await db.query(`SELECT 1 FROM attachments WHERE related_type = 'compliance_document' AND related_id = $1 AND company_id = $2 LIMIT 1`, [id, req.user.companyId]);
+  if (files.rows.length) throw new ApiError(409, 'This document still has files attached. Remove them first (Files button), then delete it.');
+  const { rows } = await db.query('DELETE FROM compliance_documents WHERE id = $1 AND company_id = $2 RETURNING document_name', [id, req.user.companyId]);
+  if (!rows.length) throw new ApiError(404, 'Compliance document not found');
+  await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'DELETE', entityType: 'compliance_document', entityId: id, oldValues: rows[0], ip: req.ip });
+  res.status(204).end();
 });
 
 // ---------------- Company policies & acknowledgments ----------------
@@ -124,6 +139,41 @@ const createPolicy = asyncHandler(async (req, res) => {
       requiresAcknowledgment !== false, req.user.id]
   );
   res.status(201).json(rows[0]);
+});
+
+// PATCH /company-policies/:id
+const updatePolicy = asyncHandler(async (req, res) => {
+  const { name, description, version, effectiveDate, requiresAcknowledgment, isActive } = req.body;
+  const { rows } = await db.query(
+    `UPDATE company_policies SET name = COALESCE($1,name), description = COALESCE($2,description), version = COALESCE($3,version),
+       effective_date = COALESCE($4,effective_date), requires_acknowledgment = COALESCE($5,requires_acknowledgment),
+       is_active = COALESCE($6,is_active), updated_at = NOW()
+     WHERE id = $7 AND company_id = $8 RETURNING *`,
+    [name, description, version, effectiveDate, typeof requiresAcknowledgment === 'boolean' ? requiresAcknowledgment : null,
+      typeof isActive === 'boolean' ? isActive : null, req.params.id, req.user.companyId]
+  );
+  if (!rows.length) throw new ApiError(404, 'Policy not found');
+  await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'UPDATE', entityType: 'company_policy', entityId: req.params.id, newValues: req.body, ip: req.ip });
+  res.json(rows[0]);
+});
+
+// DELETE /company-policies/:id
+// A policy nobody has acknowledged is deleted. One with acknowledgments is archived instead (hidden from the list),
+// because those acknowledgments are a record of who agreed to what.
+const deletePolicy = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const found = await db.query('SELECT name FROM company_policies WHERE id = $1 AND company_id = $2', [id, req.user.companyId]);
+  if (!found.rows.length) throw new ApiError(404, 'Policy not found');
+  const acks = await db.query('SELECT COUNT(*)::int AS n FROM policy_acknowledgments WHERE policy_id = $1', [id]);
+  let archived = false;
+  if (acks.rows[0].n > 0) {
+    await db.query('UPDATE company_policies SET is_active = FALSE, updated_at = NOW() WHERE id = $1', [id]);
+    archived = true;
+  } else {
+    await db.query('DELETE FROM company_policies WHERE id = $1', [id]);
+  }
+  await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'DELETE', entityType: 'company_policy', entityId: id, oldValues: found.rows[0], ip: req.ip });
+  res.json({ deleted: !archived, archived, acknowledgments: acks.rows[0].n });
 });
 
 // POST /company-policies/:id/acknowledge — always for the caller's own employee record
@@ -198,7 +248,7 @@ const listIncidents = asyncHandler(async (req, res) => {
 const createIncident = asyncHandler(async (req, res) => {
   const { employeeId, incidentType, severity, description, incidentDate } = req.body;
   if (!incidentType || !description) throw new ApiError(400, 'incidentType and description are required');
-  if (!INCIDENT_TYPES.includes(incidentType)) throw new ApiError(400, `incidentType must be one of: ${INCIDENT_TYPES.join(', ')}`);
+  await categories.assertValid(req.user.companyId, 'incident', incidentType);
   if (severity && !SEVERITIES.includes(severity)) throw new ApiError(400, `severity must be one of: ${SEVERITIES.join(', ')}`);
 
   const { rows } = await db.query(
@@ -210,23 +260,38 @@ const createIncident = asyncHandler(async (req, res) => {
   res.status(201).json(rows[0]);
 });
 
-// PATCH /compliance-incidents/:id { status, resolutionNotes } — hr.compliance.manage only
+// PATCH /compliance-incidents/:id — hr.compliance.manage only
 const updateIncident = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const { status, resolutionNotes, severity } = req.body;
+  const { status, resolutionNotes, severity, incidentType, description, incidentDate } = req.body;
   if (status && !INCIDENT_STATUSES.includes(status)) throw new ApiError(400, `status must be one of: ${INCIDENT_STATUSES.join(', ')}`);
   if (severity && !SEVERITIES.includes(severity)) throw new ApiError(400, `severity must be one of: ${SEVERITIES.join(', ')}`);
+  const cur = await db.query('SELECT incident_type FROM compliance_incidents WHERE id = $1 AND company_id = $2', [id, req.user.companyId]);
+  if (!cur.rows.length) throw new ApiError(404, 'Incident not found');
+  await categories.assertValid(req.user.companyId, 'incident', incidentType, cur.rows[0].incident_type);
+  const setEmployee = Object.prototype.hasOwnProperty.call(req.body, 'employeeId');
 
   const { rows } = await db.query(
     `UPDATE compliance_incidents SET
        status = COALESCE($1::varchar, status), resolution_notes = COALESCE($2, resolution_notes), severity = COALESCE($3, severity),
-       resolved_at = CASE WHEN COALESCE($1::varchar, status) IN ('resolved', 'closed') THEN NOW() ELSE resolved_at END,
+       incident_type = COALESCE($4, incident_type), description = COALESCE($5, description), incident_date = COALESCE($6, incident_date),
+       employee_id = CASE WHEN $7::boolean THEN $8::uuid ELSE employee_id END,
+       resolved_at = CASE WHEN COALESCE($1::varchar, status) IN ('resolved', 'closed') THEN COALESCE(resolved_at, NOW()) ELSE resolved_at END,
        updated_at = NOW()
-     WHERE id = $4 AND company_id = $5 RETURNING *`,
-    [status, resolutionNotes, severity, id, req.user.companyId]
+     WHERE id = $9 AND company_id = $10 RETURNING *`,
+    [status, resolutionNotes, severity, incidentType, description, incidentDate, setEmployee, req.body.employeeId || null, id, req.user.companyId]
   );
-  if (!rows.length) throw new ApiError(404, 'Incident not found');
+  await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'UPDATE', entityType: 'compliance_incident', entityId: id, newValues: req.body, ip: req.ip });
   res.json(rows[0]);
+});
+
+// DELETE /compliance-incidents/:id — hr.compliance.manage only. The full record is kept in the audit trail.
+const deleteIncident = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { rows } = await db.query('DELETE FROM compliance_incidents WHERE id = $1 AND company_id = $2 RETURNING *', [id, req.user.companyId]);
+  if (!rows.length) throw new ApiError(404, 'Incident not found');
+  await recordAudit({ companyId: req.user.companyId, userId: req.user.id, action: 'DELETE', entityType: 'compliance_incident', entityId: id, oldValues: rows[0], ip: req.ip });
+  res.status(204).end();
 });
 
 // GET /hr-reports/compliance-summary — hr.compliance.manage only
@@ -244,8 +309,8 @@ const getComplianceSummary = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
-  listComplianceDocuments, createComplianceDocument, updateComplianceDocument,
-  listPolicies, createPolicy, acknowledgePolicy, listAcknowledgments,
-  listIncidents, createIncident, updateIncident,
+  listComplianceDocuments, createComplianceDocument, updateComplianceDocument, deleteComplianceDocument,
+  listPolicies, createPolicy, updatePolicy, deletePolicy, acknowledgePolicy, listAcknowledgments,
+  listIncidents, createIncident, updateIncident, deleteIncident,
   getComplianceSummary,
 };

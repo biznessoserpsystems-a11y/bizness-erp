@@ -2,8 +2,8 @@ const db = require('../config/db');
 const asyncHandler = require('../utils/asyncHandler');
 const ApiError = require('../utils/ApiError');
 const { recordAudit } = require('../middleware/auditLog');
+const categories = require('../services/complianceCategories');
 
-const CATEGORIES = ['tax_filing', 'labour_law', 'epa', 'fda', 'business_operating_permit', 'property_rate', 'business_registration', 'ssnit_filing', 'other'];
 const FREQUENCIES = ['monthly', 'quarterly', 'annually', 'one_time'];
 
 /** Advances a date by the number of months a given frequency represents. */
@@ -36,7 +36,8 @@ const listCalendarItems = asyncHandler(async (req, res) => {
 // { category, title, description, frequency, dueDay, dueMonth, nextDueDate, responsibleEmployeeId }
 const createCalendarItem = asyncHandler(async (req, res) => {
   const { category, title, description, frequency, dueDay, dueMonth, nextDueDate, responsibleEmployeeId } = req.body;
-  if (!category || !CATEGORIES.includes(category)) throw new ApiError(400, `category must be one of: ${CATEGORIES.join(', ')}`);
+  if (!category) throw new ApiError(400, 'category is required');
+  await categories.assertValid(req.user.companyId, 'calendar', category);
   if (!title) throw new ApiError(400, 'title is required');
   if (!frequency || !FREQUENCIES.includes(frequency)) throw new ApiError(400, `frequency must be one of: ${FREQUENCIES.join(', ')}`);
   if (!dueDay || dueDay < 1 || dueDay > 28) throw new ApiError(400, 'dueDay must be between 1 and 28 (capped so it always falls in every month, including February)');
@@ -57,7 +58,10 @@ const createCalendarItem = asyncHandler(async (req, res) => {
 // PATCH /compliance-calendar/items/:id
 const updateCalendarItem = asyncHandler(async (req, res) => {
   const { category, title, description, frequency, dueDay, dueMonth, responsibleEmployeeId, isActive, nextDueDate } = req.body;
-  if (category && !CATEGORIES.includes(category)) throw new ApiError(400, `category must be one of: ${CATEGORIES.join(', ')}`);
+  if (category) {
+    const cur = await db.query('SELECT category FROM compliance_calendar_items WHERE id = $1 AND company_id = $2', [req.params.id, req.user.companyId]);
+    await categories.assertValid(req.user.companyId, 'calendar', category, cur.rows[0] && cur.rows[0].category);
+  }
   if (frequency && !FREQUENCIES.includes(frequency)) throw new ApiError(400, `frequency must be one of: ${FREQUENCIES.join(', ')}`);
   if (dueDay !== undefined && (dueDay < 1 || dueDay > 28)) throw new ApiError(400, 'dueDay must be between 1 and 28');
 
