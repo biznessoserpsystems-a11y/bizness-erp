@@ -5,11 +5,13 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import AttachmentsPanel from '../components/AttachmentsPanel';
 import { PieChartWidget, BarChartWidget } from '../components/charts';
+import { useConfirm } from '../context/ConfirmContext';
+import { useActionEnabled } from '../context/ActionControls';
+import { useComplianceCategories } from '../context/useComplianceCategories';
+import ComplianceCategoryManager from '../components/ComplianceCategoryManager';
 
-const DOC_TYPES = ['work_permit', 'professional_license', 'ssnit_certificate', 'background_check', 'drug_test', 'business_license', 'other'];
 const EXPIRY_BADGE = { expired: 'badge-danger', expiring_soon: 'badge-danger', valid: 'badge-success', no_expiry: 'badge-neutral' };
 const EXPIRY_LABEL = { expired: 'Expired', expiring_soon: 'Expiring soon', valid: 'Valid', no_expiry: 'No expiry' };
-const INCIDENT_TYPES = ['grievance', 'disciplinary', 'safety_incident', 'harassment_complaint', 'other'];
 const INCIDENT_STATUS_BADGE = { open: 'badge-danger', investigating: 'badge-neutral', resolved: 'badge-success', closed: 'badge-neutral' };
 
 export default function Compliance() {
@@ -47,8 +49,22 @@ function DocumentsTab({ canManage }) {
   const [documents, setDocuments] = useState(null);
   const [employees, setEmployees] = useState([]);
   const [showModal, setShowModal] = useState(false);
+  const [editDoc, setEditDoc] = useState(null);
+  const [showCats, setShowCats] = useState(false);
   const [filesDoc, setFilesDoc] = useState(null);
   const { showToast } = useToast();
+  const confirm = useConfirm();
+  const cats = useComplianceCategories('document');
+  const canEdit = useActionEnabled('compliance.edit');
+  const canDelete = useActionEnabled('compliance.delete');
+  const canCats = useActionEnabled('complianceCategory.manage');
+
+  async function remove(d) {
+    const ok = await confirm(`Delete "${d.document_name}"? This cannot be undone.`, { title: 'Delete document', confirmLabel: 'Delete', danger: true });
+    if (!ok) return;
+    try { await api.delete(`/compliance-documents/${d.id}`); showToast('Document deleted.', 'success'); load(); }
+    catch (err) { showToast(err.response?.data?.error || 'Failed to delete the document', 'error'); }
+  }
 
   function load() {
     api.get('/compliance-documents').then(({ data }) => setDocuments(data)).catch(() => setDocuments([]));
@@ -61,7 +77,10 @@ function DocumentsTab({ canManage }) {
       <div className="card">
         <div className="card-header">
           <h2>Compliance documents</h2>
-          {canManage && <button className="btn btn-primary" style={{ width: 'auto' }} onClick={() => setShowModal(true)}>+ New document</button>}
+          <div style={{ display: 'flex', gap: 8 }}>
+            {canManage && canCats && <button className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => setShowCats(true)}>Manage categories</button>}
+            {canManage && <button className="btn btn-primary" style={{ width: 'auto' }} onClick={() => setShowModal(true)}>+ New document</button>}
+          </div>
         </div>
         {documents === null ? <p>Loading...</p> : documents.length === 0 ? (
           <div className="empty-state">
@@ -77,14 +96,18 @@ function DocumentsTab({ canManage }) {
                 <tr key={d.id}>
                   <td style={{ fontWeight: 600 }}>{d.document_name}</td>
                   <td>{d.first_name ? `${d.first_name} ${d.last_name}` : <em style={{ color: 'var(--color-text-muted)' }}>Company-wide</em>}</td>
-                  <td>{d.document_type.replace(/_/g, ' ')}</td>
+                  <td>{cats.labelOf(d.document_type)}</td>
                   <td>{d.issuing_authority || '—'}</td>
                   <td>
                     {d.expiry_date ? new Date(d.expiry_date).toLocaleDateString() : '—'}
                     {' '}<span className={`badge ${EXPIRY_BADGE[d.expiry_state]}`}>{EXPIRY_LABEL[d.expiry_state]}</span>
                   </td>
                   <td><span className="badge badge-neutral">{d.status.replace('_', ' ')}</span></td>
-                  <td><button className="btn btn-secondary btn-sm" onClick={() => setFilesDoc(d)}>Files</button></td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <button className="btn btn-secondary btn-sm" onClick={() => setFilesDoc(d)}>Files</button>
+                    {canManage && canEdit && <> <button className="btn btn-secondary btn-sm" onClick={() => setEditDoc(d)}>Edit</button></>}
+                    {canManage && canDelete && <> <button className="btn btn-secondary btn-sm" style={{ color: 'var(--color-danger)' }} onClick={() => remove(d)}>Delete</button></>}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -93,8 +116,12 @@ function DocumentsTab({ canManage }) {
       </div>
 
       {showModal && (
-        <DocumentModal employees={employees} onClose={() => setShowModal(false)} onSaved={() => { setShowModal(false); load(); showToast('Document added.', 'success'); }} />
+        <DocumentModal employees={employees} types={cats.active} onClose={() => setShowModal(false)} onSaved={() => { setShowModal(false); load(); showToast('Document added.', 'success'); }} />
       )}
+      {editDoc && (
+        <DocumentModal doc={editDoc} employees={employees} types={cats.active} onClose={() => setEditDoc(null)} onSaved={() => { setEditDoc(null); load(); showToast('Document updated.', 'success'); }} />
+      )}
+      {showCats && <ComplianceCategoryManager scope="document" title="Document categories" categories={cats.all} onChanged={cats.reload} onClose={() => setShowCats(false)} />}
       {filesDoc && (
         <div className="modal-overlay" onClick={() => setFilesDoc(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -110,13 +137,15 @@ function DocumentsTab({ canManage }) {
   );
 }
 
-function DocumentModal({ employees, onClose, onSaved }) {
-  const [employeeId, setEmployeeId] = useState('');
-  const [documentType, setDocumentType] = useState('work_permit');
-  const [documentName, setDocumentName] = useState('');
-  const [issuingAuthority, setIssuingAuthority] = useState('');
-  const [issueDate, setIssueDate] = useState('');
-  const [expiryDate, setExpiryDate] = useState('');
+function DocumentModal({ employees, types, doc, onClose, onSaved }) {
+  const isEdit = !!doc;
+  const day = (v) => (v ? String(v).slice(0, 10) : '');
+  const [employeeId, setEmployeeId] = useState(doc?.employee_id || '');
+  const [documentType, setDocumentType] = useState(doc?.document_type || '');
+  const [documentName, setDocumentName] = useState(doc?.document_name || '');
+  const [issuingAuthority, setIssuingAuthority] = useState(doc?.issuing_authority || '');
+  const [issueDate, setIssueDate] = useState(day(doc?.issue_date));
+  const [expiryDate, setExpiryDate] = useState(day(doc?.expiry_date));
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -125,13 +154,15 @@ function DocumentModal({ employees, onClose, onSaved }) {
     setError('');
     setSubmitting(true);
     try {
-      await api.post('/compliance-documents', {
-        employeeId: employeeId || undefined, documentType, documentName,
+      const body = {
+        employeeId: employeeId || undefined, documentType: documentType || types[0]?.code, documentName,
         issuingAuthority: issuingAuthority || undefined, issueDate: issueDate || undefined, expiryDate: expiryDate || undefined,
-      });
+      };
+      if (isEdit) await api.patch(`/compliance-documents/${doc.id}`, { ...body, employeeId: employeeId || null });
+      else await api.post('/compliance-documents', body);
       onSaved();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to create document');
+      setError(err.response?.data?.error || 'Failed to save the document');
     } finally {
       setSubmitting(false);
     }
@@ -140,7 +171,7 @@ function DocumentModal({ employees, onClose, onSaved }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>New compliance document</h2>
+        <h2>{isEdit ? 'Edit compliance document' : 'New compliance document'}</h2>
         {error && <div className="error-banner">{error}</div>}
         <form onSubmit={handleSubmit}>
           <div className="form-group">
@@ -152,8 +183,9 @@ function DocumentModal({ employees, onClose, onSaved }) {
           </div>
           <div className="form-group">
             <label>Document type</label>
-            <select value={documentType} onChange={(e) => setDocumentType(e.target.value)} required>
-              {DOC_TYPES.map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}
+            <select value={documentType || types[0]?.code || ''} onChange={(e) => setDocumentType(e.target.value)} required>
+              {isEdit && doc.document_type && !types.some((t) => t.code === doc.document_type) && <option value={doc.document_type}>{doc.document_type.replace(/_/g, ' ')} (switched off)</option>}
+              {types.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
             </select>
           </div>
           <div className="form-group"><label>Document name</label><input value={documentName} onChange={(e) => setDocumentName(e.target.value)} required autoFocus /></div>
@@ -164,7 +196,7 @@ function DocumentModal({ employees, onClose, onSaved }) {
           </div>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" style={{ width: 'auto' }} disabled={submitting}>{submitting ? 'Saving...' : 'Create document'}</button>
+            <button type="submit" className="btn btn-primary" style={{ width: 'auto' }} disabled={submitting}>{submitting ? 'Saving...' : (isEdit ? 'Save changes' : 'Create document')}</button>
           </div>
         </form>
       </div>
@@ -179,8 +211,23 @@ function DocumentModal({ employees, onClose, onSaved }) {
 function PoliciesTab({ canManage }) {
   const [policies, setPolicies] = useState(null);
   const [showModal, setShowModal] = useState(false);
+  const [editPolicy, setEditPolicy] = useState(null);
   const [ackList, setAckList] = useState(null);
   const { showToast } = useToast();
+  const confirm = useConfirm();
+  const canEdit = useActionEnabled('compliance.edit');
+  const canDelete = useActionEnabled('compliance.delete');
+
+  async function removePolicy(p) {
+    const note = p.acknowledgment_count > 0 ? ` It has ${p.acknowledgment_count} acknowledgment(s), so it will be archived and hidden rather than erased.` : '';
+    const ok = await confirm(`Delete the policy "${p.name}"?${note}`, { title: 'Delete policy', confirmLabel: 'Delete', danger: true });
+    if (!ok) return;
+    try {
+      const { data } = await api.delete(`/company-policies/${p.id}`);
+      showToast(data.archived ? 'Policy archived.' : 'Policy deleted.', 'success');
+      load();
+    } catch (err) { showToast(err.response?.data?.error || 'Failed to delete the policy', 'error'); }
+  }
 
   function load() {
     api.get('/company-policies').then(({ data }) => setPolicies(data)).catch(() => setPolicies([]));
@@ -228,6 +275,8 @@ function PoliciesTab({ canManage }) {
                       <button className="btn btn-primary btn-sm" onClick={() => acknowledge(p)}>Acknowledge</button>
                     )}
                     {canManage && <button className="btn btn-secondary btn-sm" style={{ marginLeft: 6 }} onClick={() => viewAcknowledgments(p)}>Who's acknowledged?</button>}
+                    {canManage && canEdit && <button className="btn btn-secondary btn-sm" style={{ marginLeft: 6 }} onClick={() => setEditPolicy(p)}>Edit</button>}
+                    {canManage && canDelete && <button className="btn btn-secondary btn-sm" style={{ marginLeft: 6, color: 'var(--color-danger)' }} onClick={() => removePolicy(p)}>Delete</button>}
                   </td>
                 </tr>
               ))}
@@ -237,6 +286,7 @@ function PoliciesTab({ canManage }) {
       </div>
 
       {showModal && <PolicyModal onClose={() => setShowModal(false)} onSaved={() => { setShowModal(false); load(); }} />}
+      {editPolicy && <PolicyModal policy={editPolicy} onClose={() => setEditPolicy(null)} onSaved={() => { setEditPolicy(null); load(); showToast('Policy updated.', 'success'); }} />}
 
       {ackList && (
         <div className="modal-overlay" onClick={() => setAckList(null)}>
@@ -262,11 +312,12 @@ function PoliciesTab({ canManage }) {
   );
 }
 
-function PolicyModal({ onClose, onSaved }) {
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [version, setVersion] = useState('1.0');
-  const [effectiveDate, setEffectiveDate] = useState('');
+function PolicyModal({ policy, onClose, onSaved }) {
+  const isEdit = !!policy;
+  const [name, setName] = useState(policy?.name || '');
+  const [description, setDescription] = useState(policy?.description || '');
+  const [version, setVersion] = useState(policy?.version || '1.0');
+  const [effectiveDate, setEffectiveDate] = useState(policy?.effective_date ? String(policy.effective_date).slice(0, 10) : '');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -275,10 +326,12 @@ function PolicyModal({ onClose, onSaved }) {
     setError('');
     setSubmitting(true);
     try {
-      await api.post('/company-policies', { name, description: description || undefined, version, effectiveDate: effectiveDate || undefined });
+      const body = { name, description: description || undefined, version, effectiveDate: effectiveDate || undefined };
+      if (isEdit) await api.patch(`/company-policies/${policy.id}`, body);
+      else await api.post('/company-policies', body);
       onSaved();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to create policy');
+      setError(err.response?.data?.error || 'Failed to save the policy');
     } finally {
       setSubmitting(false);
     }
@@ -287,7 +340,7 @@ function PolicyModal({ onClose, onSaved }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>New policy</h2>
+        <h2>{isEdit ? 'Edit policy' : 'New policy'}</h2>
         {error && <div className="error-banner">{error}</div>}
         <form onSubmit={handleSubmit}>
           <div className="form-group"><label>Name</label><input value={name} onChange={(e) => setName(e.target.value)} required autoFocus /></div>
@@ -296,7 +349,7 @@ function PolicyModal({ onClose, onSaved }) {
           <div className="form-group"><label>Effective date</label><input type="date" value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} /></div>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" style={{ width: 'auto' }} disabled={submitting}>{submitting ? 'Saving...' : 'Publish policy'}</button>
+            <button type="submit" className="btn btn-primary" style={{ width: 'auto' }} disabled={submitting}>{submitting ? 'Saving...' : (isEdit ? 'Save changes' : 'Publish policy')}</button>
           </div>
         </form>
       </div>
@@ -312,7 +365,21 @@ function IncidentsTab({ canManage }) {
   const [incidents, setIncidents] = useState(null);
   const [employees, setEmployees] = useState([]);
   const [showModal, setShowModal] = useState(false);
+  const [editIncident, setEditIncident] = useState(null);
+  const [showCats, setShowCats] = useState(false);
   const { showToast } = useToast();
+  const confirm = useConfirm();
+  const cats = useComplianceCategories('incident');
+  const canEdit = useActionEnabled('compliance.edit');
+  const canDelete = useActionEnabled('compliance.delete');
+  const canCats = useActionEnabled('complianceCategory.manage');
+
+  async function removeIncident(i) {
+    const ok = await confirm('Delete this incident? The full record stays in the audit trail.', { title: 'Delete incident', confirmLabel: 'Delete', danger: true });
+    if (!ok) return;
+    try { await api.delete(`/compliance-incidents/${i.id}`); showToast('Incident deleted.', 'success'); load(); }
+    catch (err) { showToast(err.response?.data?.error || 'Failed to delete the incident', 'error'); }
+  }
 
   function load() {
     api.get('/compliance-incidents').then(({ data }) => setIncidents(data)).catch(() => setIncidents([]));
@@ -334,7 +401,10 @@ function IncidentsTab({ canManage }) {
       <div className="card">
         <div className="card-header">
           <h2>{canManage ? 'Incidents & grievances' : 'Incidents about me'}</h2>
-          {canManage && <button className="btn btn-primary" style={{ width: 'auto' }} onClick={() => setShowModal(true)}>+ Log incident</button>}
+          <div style={{ display: 'flex', gap: 8 }}>
+            {canManage && canCats && <button className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => setShowCats(true)}>Manage categories</button>}
+            {canManage && <button className="btn btn-primary" style={{ width: 'auto' }} onClick={() => setShowModal(true)}>+ Log incident</button>}
+          </div>
         </div>
         {incidents === null ? <p>Loading...</p> : incidents.length === 0 ? (
           <p style={{ color: 'var(--color-text-muted)' }}>No incidents recorded.</p>
@@ -345,13 +415,15 @@ function IncidentsTab({ canManage }) {
               {incidents.map((i) => (
                 <tr key={i.id}>
                   <td>{i.first_name ? `${i.first_name} ${i.last_name}` : '—'}</td>
-                  <td>{i.incident_type.replace(/_/g, ' ')}</td>
+                  <td>{cats.labelOf(i.incident_type)}</td>
                   <td><span className={`badge ${i.severity === 'high' ? 'badge-danger' : 'badge-neutral'}`}>{i.severity}</span></td>
                   <td style={{ maxWidth: 260 }}>{i.description}</td>
                   <td>{new Date(i.incident_date).toLocaleDateString()}</td>
                   <td><span className={`badge ${INCIDENT_STATUS_BADGE[i.status]}`}>{i.status}</span></td>
                   {canManage && (
-                    <td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {canEdit && <button className="btn btn-secondary btn-sm" style={{ marginRight: 6 }} onClick={() => setEditIncident(i)}>Edit</button>}
+                      {canDelete && <button className="btn btn-secondary btn-sm" style={{ marginRight: 6, color: 'var(--color-danger)' }} onClick={() => removeIncident(i)}>Delete</button>}
                       {i.status !== 'resolved' && i.status !== 'closed' && (
                         <select value={i.status} onChange={(e) => updateStatus(i, e.target.value)}>
                           <option value="open">Open</option>
@@ -369,18 +441,23 @@ function IncidentsTab({ canManage }) {
         )}
       </div>
       {showModal && (
-        <IncidentModal employees={employees} onClose={() => setShowModal(false)} onSaved={() => { setShowModal(false); load(); showToast('Incident logged.', 'success'); }} />
+        <IncidentModal employees={employees} types={cats.active} onClose={() => setShowModal(false)} onSaved={() => { setShowModal(false); load(); showToast('Incident logged.', 'success'); }} />
       )}
+      {editIncident && (
+        <IncidentModal incident={editIncident} employees={employees} types={cats.active} onClose={() => setEditIncident(null)} onSaved={() => { setEditIncident(null); load(); showToast('Incident updated.', 'success'); }} />
+      )}
+      {showCats && <ComplianceCategoryManager scope="incident" title="Incident categories" categories={cats.all} onChanged={cats.reload} onClose={() => setShowCats(false)} />}
     </>
   );
 }
 
-function IncidentModal({ employees, onClose, onSaved }) {
-  const [employeeId, setEmployeeId] = useState('');
-  const [incidentType, setIncidentType] = useState('grievance');
-  const [severity, setSeverity] = useState('medium');
-  const [description, setDescription] = useState('');
-  const [incidentDate, setIncidentDate] = useState('');
+function IncidentModal({ employees, types, incident, onClose, onSaved }) {
+  const isEdit = !!incident;
+  const [employeeId, setEmployeeId] = useState(incident?.employee_id || '');
+  const [incidentType, setIncidentType] = useState(incident?.incident_type || '');
+  const [severity, setSeverity] = useState(incident?.severity || 'medium');
+  const [description, setDescription] = useState(incident?.description || '');
+  const [incidentDate, setIncidentDate] = useState(incident?.incident_date ? String(incident.incident_date).slice(0, 10) : '');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -389,12 +466,12 @@ function IncidentModal({ employees, onClose, onSaved }) {
     setError('');
     setSubmitting(true);
     try {
-      await api.post('/compliance-incidents', {
-        employeeId: employeeId || undefined, incidentType, severity, description, incidentDate: incidentDate || undefined,
-      });
+      const body = { employeeId: employeeId || undefined, incidentType: incidentType || types[0]?.code, severity, description, incidentDate: incidentDate || undefined };
+      if (isEdit) await api.patch(`/compliance-incidents/${incident.id}`, { ...body, employeeId: employeeId || null });
+      else await api.post('/compliance-incidents', body);
       onSaved();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to log incident');
+      setError(err.response?.data?.error || 'Failed to save the incident');
     } finally {
       setSubmitting(false);
     }
@@ -403,7 +480,7 @@ function IncidentModal({ employees, onClose, onSaved }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>Log incident</h2>
+        <h2>{isEdit ? 'Edit incident' : 'Log incident'}</h2>
         {error && <div className="error-banner">{error}</div>}
         <form onSubmit={handleSubmit}>
           <div className="form-group">
@@ -415,8 +492,9 @@ function IncidentModal({ employees, onClose, onSaved }) {
           </div>
           <div className="form-group">
             <label>Type</label>
-            <select value={incidentType} onChange={(e) => setIncidentType(e.target.value)}>
-              {INCIDENT_TYPES.map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}
+            <select value={incidentType || types[0]?.code || ''} onChange={(e) => setIncidentType(e.target.value)}>
+              {isEdit && incident.incident_type && !types.some((t) => t.code === incident.incident_type) && <option value={incident.incident_type}>{incident.incident_type.replace(/_/g, ' ')} (switched off)</option>}
+              {types.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
             </select>
           </div>
           <div className="form-group">
@@ -431,7 +509,7 @@ function IncidentModal({ employees, onClose, onSaved }) {
           <div className="form-group"><label>Incident date</label><input type="date" value={incidentDate} onChange={(e) => setIncidentDate(e.target.value)} /></div>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" style={{ width: 'auto' }} disabled={submitting || !description}>{submitting ? 'Saving...' : 'Log incident'}</button>
+            <button type="submit" className="btn btn-primary" style={{ width: 'auto' }} disabled={submitting || !description}>{submitting ? 'Saving...' : (isEdit ? 'Save changes' : 'Log incident')}</button>
           </div>
         </form>
       </div>

@@ -3,8 +3,9 @@ import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
 import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../context/ConfirmContext';
-
-const CATEGORIES = ['tax_filing', 'labour_law', 'epa', 'fda', 'business_operating_permit', 'property_rate', 'business_registration', 'ssnit_filing', 'other'];
+import { useActionEnabled } from '../context/ActionControls';
+import { useComplianceCategories } from '../context/useComplianceCategories';
+import ComplianceCategoryManager from '../components/ComplianceCategoryManager';
 
 // Exported so the Dashboard's own compliance widget can show categories
 // formatted exactly the same way, not a second, separately-maintained
@@ -17,11 +18,16 @@ const CATEGORIES = ['tax_filing', 'labour_law', 'epa', 'fda', 'business_operatin
 const ACRONYMS = { epa: 'EPA', fda: 'FDA', ssnit: 'SSNIT' };
 export const formatComplianceCategory = (s) =>
   s.split('_').map((word) => ACRONYMS[word] || word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
-const label = formatComplianceCategory;
 
 export default function ComplianceCalendar() {
   const { showToast } = useToast();
   const confirm = useConfirm();
+  const cats = useComplianceCategories('calendar');
+  const label = cats.labelOf;
+  const canEdit = useActionEnabled('compliance.edit');
+  const canDelete = useActionEnabled('compliance.delete');
+  const canCats = useActionEnabled('complianceCategory.manage');
+  const [showCats, setShowCats] = useState(false);
   const [items, setItems] = useState(null);
   const [employees, setEmployees] = useState([]);
   const [creating, setCreating] = useState(false);
@@ -30,7 +36,7 @@ export default function ComplianceCalendar() {
   const [filingItem, setFilingItem] = useState(null);
   const [filingForm, setFilingForm] = useState({ periodLabel: '', filedDate: new Date().toISOString().slice(0, 10), referenceNo: '', notes: '' });
   const blankForm = {
-    category: 'tax_filing', title: '', description: '', frequency: 'monthly',
+    category: '', title: '', description: '', frequency: 'monthly',
     dueDay: 28, dueMonth: '', nextDueDate: '', responsibleEmployeeId: '',
   };
   const [form, setForm] = useState(blankForm);
@@ -56,7 +62,7 @@ export default function ComplianceCalendar() {
   async function submit(e) {
     e.preventDefault();
     setError('');
-    const payload = { ...form, dueDay: Number(form.dueDay), dueMonth: form.dueMonth ? Number(form.dueMonth) : null, responsibleEmployeeId: form.responsibleEmployeeId || null };
+    const payload = { ...form, category: form.category || cats.active[0]?.code, dueDay: Number(form.dueDay), dueMonth: form.dueMonth ? Number(form.dueMonth) : null, responsibleEmployeeId: form.responsibleEmployeeId || null };
     try {
       if (editingId) {
         await api.patch(`/compliance-calendar/items/${editingId}`, payload);
@@ -120,9 +126,11 @@ export default function ComplianceCalendar() {
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <div className="form-group">
                 <label>Category</label>
-                <select value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{label(c)}</option>)}
+                <select value={form.category || cats.active[0]?.code || ''} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>
+                  {editingId && form.category && !cats.active.some((c) => c.code === form.category) && <option value={form.category}>{label(form.category)} (switched off)</option>}
+                  {cats.active.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
                 </select>
+                {canCats && <button type="button" className="btn btn-secondary btn-sm" style={{ width: 'auto', marginTop: 6 }} onClick={() => setShowCats(true)}>Manage categories</button>}
               </div>
               <div className="form-group" style={{ flex: '1 1 220px' }}><label>Title</label><input value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} required /></div>
               <div className="form-group">
@@ -179,8 +187,8 @@ export default function ComplianceCalendar() {
                         Mark Filed
                       </button>
                     )}
-                    <button className="btn btn-secondary btn-sm" style={{ width: 'auto' }} onClick={() => startEdit(i)}>Edit</button>
-                    <button className="btn btn-secondary btn-sm" style={{ width: 'auto' }} onClick={() => remove(i)}>Delete</button>
+                    {canEdit && <button className="btn btn-secondary btn-sm" style={{ width: 'auto' }} onClick={() => startEdit(i)}>Edit</button>}
+                    {canDelete && <button className="btn btn-secondary btn-sm" style={{ width: 'auto' }} onClick={() => remove(i)}>Delete</button>}
                   </td>
                 </tr>
               ))}
@@ -209,6 +217,7 @@ export default function ComplianceCalendar() {
           </div>
         </div>
       )}
+      {showCats && <ComplianceCategoryManager scope="calendar" title="Calendar categories" categories={cats.all} onChanged={cats.reload} onClose={() => setShowCats(false)} />}
     </DashboardLayout>
   );
 }

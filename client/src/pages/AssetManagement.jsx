@@ -4,6 +4,7 @@ import api from '../services/api';
 import { BarChartWidget, LineChartWidget, PieChartWidget, formatMoney } from '../components/charts';
 import { useConfirm } from '../context/ConfirmContext';
 import { useToast } from '../context/ToastContext';
+import { useActionEnabled } from '../context/ActionControls';
 
 const TABS = [
   { key: 'register', label: 'Asset Register' },
@@ -295,6 +296,24 @@ function AssetDetail({ assetId, onBack }) {
   const [activeModal, setActiveModal] = useState(null); // 'revalue' | 'impair' | 'dispose'
   const [assignments, setAssignments] = useState(null);
   const [showPost, setShowPost] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
+  const confirm = useConfirm();
+  const { showToast } = useToast();
+  const canEditAsset = useActionEnabled('asset.edit');
+  const canDeleteAsset = useActionEnabled('asset.delete');
+
+  async function handleDelete() {
+    const ledgerNote = asset.ledger_posted ? ' Its ledger entry will be reversed too.' : '';
+    const ok = await confirm(`Delete ${asset.asset_code} — ${asset.name} from the register?${ledgerNote} This cannot be undone.`, { title: 'Delete asset', confirmLabel: 'Delete', danger: true });
+    if (!ok) return;
+    try {
+      await api.delete(`/fixed-assets/${asset.id}`);
+      showToast('Asset deleted.', 'success');
+      onBack();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to delete the asset', 'error');
+    }
+  }
 
   function load() {
     setLoading(true);
@@ -323,13 +342,16 @@ function AssetDetail({ assetId, onBack }) {
           </div>
         </div>
       )}
+      {showEdit && <EditAssetModal asset={asset} onClose={() => setShowEdit(false)} onSaved={() => { setShowEdit(false); load(); }} />}
       {showPost && <PostToLedgerModal asset={asset} onClose={() => setShowPost(false)} onPosted={() => { setShowPost(false); load(); }} />}
 
       <div className="card">
         <div className="card-header">
           <h2>{asset.asset_code} — {asset.name}</h2>
           {!disposed && (
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {canEditAsset && <button className="btn btn-secondary btn-sm" onClick={() => setShowEdit(true)}>Edit</button>}
+              {asset.canDelete && canDeleteAsset && <button className="btn btn-secondary btn-sm" style={{ color: 'var(--color-danger)' }} onClick={handleDelete}>Delete</button>}
               <button className="btn btn-secondary btn-sm" onClick={() => setActiveModal('revalue')}>Revalue</button>
               <button className="btn btn-secondary btn-sm" onClick={() => setActiveModal('impair')}>Impairment test</button>
               <button className="btn btn-secondary btn-sm" onClick={() => setActiveModal('dispose')}>Dispose</button>
@@ -428,6 +450,100 @@ function AssetDetail({ assetId, onBack }) {
       {activeModal === 'revalue' && <RevalueModal asset={asset} onClose={() => setActiveModal(null)} onSaved={() => { setActiveModal(null); load(); }} />}
       {activeModal === 'impair' && <ImpairModal asset={asset} onClose={() => setActiveModal(null)} onSaved={() => { setActiveModal(null); load(); }} />}
       {activeModal === 'dispose' && <DisposeModal asset={asset} onClose={() => setActiveModal(null)} onSaved={() => { setActiveModal(null); load(); }} />}
+    </div>
+  );
+}
+
+function EditAssetModal({ asset, onClose, onSaved }) {
+  const locked = asset.moneyLocked;
+  const [categories, setCategories] = useState([]);
+  const [form, setForm] = useState({
+    name: asset.name || '', description: asset.description || '', serialNumber: asset.serial_number || '',
+    location: asset.location || '', custodian: asset.custodian || '',
+    usefulLifeYears: asset.useful_life_years ?? '', reducingBalanceRate: asset.reducing_balance_rate ?? '', totalEstimatedUnits: asset.total_estimated_units ?? '',
+    depreciationStartDate: asset.depreciation_start_date ? String(asset.depreciation_start_date).slice(0, 10) : '',
+    categoryId: asset.category_id, assetCode: asset.asset_code, acquisitionDate: String(asset.acquisition_date).slice(0, 10),
+    cost: Number(asset.cost), residualValue: Number(asset.residual_value), depreciationMethod: asset.depreciation_method,
+    accumulatedDepreciation: Number(asset.accumulated_depreciation),
+  });
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  useEffect(() => { api.get('/asset-categories').then(({ data }) => setCategories(data)); }, []);
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError(''); setSubmitting(true);
+    try {
+      const body = { ...form };
+      if (locked) ['categoryId', 'assetCode', 'acquisitionDate', 'cost', 'residualValue', 'depreciationMethod', 'accumulatedDepreciation'].forEach((k) => delete body[k]);
+      await api.patch(`/fixed-assets/${asset.id}`, body);
+      onSaved();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to save the asset');
+    } finally { setSubmitting(false); }
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560, maxHeight: '90vh', overflowY: 'auto' }}>
+        <h2>Edit {asset.asset_code}</h2>
+        {locked && (
+          <p style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
+            Cost, category, code, date and method are locked because this asset is in the ledger or has depreciation history. To change them, delete the asset (if it has no depreciation) and register it again, or dispose of it.
+          </p>
+        )}
+        <form onSubmit={handleSubmit}>
+          <label>Name</label>
+          <input required value={form.name} onChange={(e) => set('name', e.target.value)} />
+          <label>Description</label>
+          <input value={form.description} onChange={(e) => set('description', e.target.value)} />
+          <div style={{ display: 'flex', gap: 12 }}>
+            <div style={{ flex: 1 }}><label>Serial number</label><input value={form.serialNumber} onChange={(e) => set('serialNumber', e.target.value)} /></div>
+            <div style={{ flex: 1 }}><label>Location</label><input value={form.location} onChange={(e) => set('location', e.target.value)} /></div>
+          </div>
+          <label>Custodian</label>
+          <input value={form.custodian} onChange={(e) => set('custodian', e.target.value)} />
+
+          {!locked && (
+            <>
+              <div style={{ display: 'flex', gap: 12 }}>
+                <div style={{ flex: 1 }}><label>Asset code</label><input required value={form.assetCode} onChange={(e) => set('assetCode', e.target.value)} /></div>
+                <div style={{ flex: 1 }}><label>Acquisition date</label><input type="date" required value={form.acquisitionDate} onChange={(e) => set('acquisitionDate', e.target.value)} /></div>
+              </div>
+              <label>Category</label>
+              <select value={form.categoryId} onChange={(e) => set('categoryId', e.target.value)}>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <div style={{ display: 'flex', gap: 12 }}>
+                <div style={{ flex: 1 }}><label>Cost (GHS)</label><input type="number" step="0.01" min="0" required value={form.cost} onChange={(e) => set('cost', e.target.value)} /></div>
+                <div style={{ flex: 1 }}><label>Residual value (GHS)</label><input type="number" step="0.01" min="0" value={form.residualValue} onChange={(e) => set('residualValue', e.target.value)} /></div>
+              </div>
+              <div style={{ display: 'flex', gap: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <label>Depreciation method</label>
+                  <select value={form.depreciationMethod} onChange={(e) => set('depreciationMethod', e.target.value)}>
+                    <option value="straight_line">Straight-line</option>
+                    <option value="reducing_balance">Reducing balance</option>
+                    <option value="units_of_production">Units of production</option>
+                  </select>
+                </div>
+                <div style={{ flex: 1 }}><label>Accumulated depreciation (GHS)</label><input type="number" step="0.01" min="0" value={form.accumulatedDepreciation} onChange={(e) => set('accumulatedDepreciation', e.target.value)} /></div>
+              </div>
+            </>
+          )}
+
+          <div style={{ display: 'flex', gap: 12 }}>
+            <div style={{ flex: 1 }}><label>Useful life (years)</label><input type="number" step="0.1" value={form.usefulLifeYears} onChange={(e) => set('usefulLifeYears', e.target.value)} /></div>
+            <div style={{ flex: 1 }}><label>Depreciation starts</label><input type="date" value={form.depreciationStartDate} onChange={(e) => set('depreciationStartDate', e.target.value)} /></div>
+          </div>
+          {error && <p style={{ color: 'var(--color-danger)' }}>{error}</p>}
+          <div className="modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : 'Save changes'}</button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }
@@ -632,6 +748,7 @@ function AssetCategories() {
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
+  const canEditCategory = useActionEnabled('assetCategory.edit');
 
   function load() {
     setLoading(true);
@@ -657,7 +774,7 @@ function AssetCategories() {
                 <td>{c.asset_account_code} — {c.asset_account_name}</td>
                 <td>{c.accum_dep_account_code}</td>
                 <td>{c.expense_account_code}</td>
-                <td><button className="btn btn-secondary btn-sm" onClick={() => setEditing(c)}>Edit</button></td>
+                <td>{canEditCategory && <button className="btn btn-secondary btn-sm" onClick={() => setEditing(c)}>Edit</button>}</td>
               </tr>
             ))}
             {categories.length === 0 && <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>No categories yet.</td></tr>}

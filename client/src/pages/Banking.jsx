@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useActionEnabled } from '../context/ActionControls';
 import { Link } from 'react-router-dom';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
@@ -9,6 +10,7 @@ export default function Banking() {
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
+  const canEditBank = useActionEnabled('bank.edit');
   const [reconcileAccount, setReconcileAccount] = useState(null);
 
   function load() {
@@ -50,7 +52,7 @@ export default function Banking() {
                   <td>{a.account_code} — {a.account_name}</td>
                   <td>{a.currency}</td>
                   <td style={{ display: 'flex', gap: 8 }}>
-                    <button className="btn btn-secondary btn-sm" onClick={() => setEditing(a)}>Edit</button>
+                    {canEditBank && <button className="btn btn-secondary btn-sm" onClick={() => setEditing(a)}>Edit</button>}
                     <button className="btn btn-secondary btn-sm" onClick={() => openReconcile(a.id)}>Reconcile</button>
                     <Link to={`/accounting/banking/${a.id}/reconciliation-statement`} className="btn btn-secondary btn-sm">Statement</Link>
                   </td>

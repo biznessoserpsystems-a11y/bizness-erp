@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useActionEnabled } from '../context/ActionControls';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -29,7 +30,9 @@ export default function ChartOfAccounts() {
   const { hasPermission } = useAuth();
   const confirm = useConfirm();
   const { showToast } = useToast();
-  const canDelete = hasPermission('accounting.coa.delete');
+  const canEditAccount = useActionEnabled('coa.edit');
+  const canDeleteSwitch = useActionEnabled('coa.delete');
+  const canDelete = hasPermission('accounting.coa.delete') && canDeleteSwitch;
 
   async function handleDelete(account) {
     const ok = await confirm(`Delete account ${account.account_code} — ${account.account_name}? This only works if it has never been used. Otherwise deactivate it instead.`, { danger: true, confirmLabel: 'Delete account' });
@@ -102,7 +105,7 @@ export default function ChartOfAccounts() {
                     <td style={{ textTransform: 'capitalize' }}>{a.normal_balance}</td>
                     <td><span className={`badge ${a.is_active ? 'badge-success' : 'badge-danger'}`}>{a.is_active ? 'Active' : 'Inactive'}</span></td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      <button className="btn btn-secondary btn-sm" onClick={() => setEditing(a)}>Edit</button>
+                      {canEditAccount && <button className="btn btn-secondary btn-sm" onClick={() => setEditing(a)}>Edit</button>}
                       {canDelete && !a.is_system_account && <> <button className="btn btn-danger btn-sm" onClick={() => handleDelete(a)}>Delete</button></>}
                     </td>
                   </tr>

@@ -3,6 +3,7 @@ import DashboardLayout from '../layouts/DashboardLayout';
 import api from '../services/api';
 import ExportMenu from '../components/ExportMenu';
 import DateRangeFilter, { resolveDateRange } from '../components/DateRangeFilter';
+import { useActionEnabled } from '../context/ActionControls';
 
 const TABS = [
   { key: 'vat', label: 'VAT Summary' },
@@ -32,13 +33,18 @@ function VatSummary() {
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const { from, to } = resolveDateRange(rangeMode, customFrom, customTo);
+  const [citRate, setCitRate] = useState('25');
   const [data, setData] = useState(null);
+  const [error, setError] = useState('');
 
   function load() {
-    api.get(`/tax-reports/vat-summary?from=${from}&to=${to}`).then(({ data }) => setData(data));
+    const rate = citRate === '' ? 25 : citRate;
+    api.get(`/tax-reports/vat-summary?from=${from}&to=${to}&citRate=${rate}`)
+      .then(({ data }) => { setData(data); setError(''); })
+      .catch((err) => setError(err.response?.data?.error || 'Could not load the report'));
   }
 
-  useEffect(load, [from, to]);
+  useEffect(load, [from, to, citRate]);
 
   return (
     <div className="card">
@@ -52,14 +58,15 @@ function VatSummary() {
             customTo={customTo}
             onCustomChange={(f, t) => { setCustomFrom(f); setCustomTo(t); }}
           />
-          {data && <ExportMenu path="/tax-reports/vat-summary" params={{ from, to }} filename={`vat-summary-${from}-to-${to}`} />}
+          {data && <ExportMenu path="/tax-reports/vat-summary" params={{ from, to, citRate: citRate === '' ? 25 : citRate }} filename={`vat-summary-${from}-to-${to}`} />}
         </div>
       </div>
       <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: -8 }}>
         Under the VAT Act, 2025 (Act 1151), effective 1 January 2026, VAT (15%), NHIL (2.5%), and GETFund Levy (2.5%) are all calculated on the same base — a combined 20% — and NHIL/GETFund paid on purchases are now creditable input tax, just like VAT.
       </p>
 
-      {!data ? <p>Loading...</p> : (
+      {error && <p style={{ color: 'var(--color-danger, #b42318)' }}>{error}</p>}
+      {!data ? <p>{error ? '' : 'Loading...'}</p> : (
         <>
           <div className="kpi-grid">
             <div className="kpi-card">
@@ -71,10 +78,20 @@ function VatSummary() {
               <div className="kpi-value">{money(data.totals.totalInputVat)}</div>
             </div>
             <div className="kpi-card">
-              <div className="kpi-label">{data.totals.netVatPayable >= 0 ? 'Net Payable to GRA' : 'Net Credit'}</div>
+              <div className="kpi-label">{data.totals.netVatPayable >= 0 ? 'Net VAT, NHIL & GETFund' : 'Net VAT Credit'}</div>
               <div className="kpi-value">{money(Math.abs(data.totals.netVatPayable))}</div>
             </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Corporate Tax less WHT credits (TCC)</div>
+              <div className="kpi-value">{money(data.corporateTax.payable)}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">{data.totals.netPayableToGra >= 0 ? 'Net Payable to GRA' : 'Net Credit'}</div>
+              <div className="kpi-value">{money(Math.abs(data.totals.netPayableToGra))}</div>
+            </div>
           </div>
+
+          <CorporateTaxCard corporate={data.corporateTax} citRate={citRate} onRateChange={setCitRate} from={from} to={to} onChanged={load} />
 
           <div className="card" style={{ marginTop: 0 }}>
             <h2>Net position by component</h2>
@@ -124,9 +141,23 @@ function VatSummary() {
               {data.input.length === 0 && <tr><td colSpan={3} style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>No purchase invoices in range.</td></tr>}
               <tr className="statement-total-row"><td colSpan={2}>Total Input Tax</td><td className="statement-amount">{money(data.totals.totalInputVat)}</td></tr>
 
-              <tr className="statement-grand-total-row">
-                <td colSpan={2}>{data.totals.netVatPayable >= 0 ? 'Net Payable to GRA' : 'Net Credit (carried forward)'}</td>
+              <tr className="statement-total-row">
+                <td colSpan={2}>{data.totals.netVatPayable >= 0 ? 'Net VAT, NHIL & GETFund payable' : 'Net VAT credit'}</td>
                 <td className="statement-amount">{money(Math.abs(data.totals.netVatPayable))}</td>
+              </tr>
+
+              <tr className="statement-section-row"><td colSpan={3}>Corporate Income Tax less Withholding Tax Credits (TCC)</td></tr>
+              <tr className="statement-line-row"><td colSpan={2}>Profit before tax (from the ledger)</td><td className="statement-amount">{money(data.corporateTax.profitBeforeTax)}</td></tr>
+              <tr className="statement-line-row"><td colSpan={2}>Corporate income tax at {data.corporateTax.rate}%</td><td className="statement-amount">{money(data.corporateTax.corporateTax)}</td></tr>
+              <tr className="statement-line-row"><td colSpan={2}>Less: withholding tax credits collected ({data.corporateTax.certificateCount})</td><td className="statement-amount">({money(data.corporateTax.whtCredits)})</td></tr>
+              <tr className="statement-total-row"><td colSpan={2}>Corporate tax payable after credits</td><td className="statement-amount">{money(data.corporateTax.payable)}</td></tr>
+              {data.corporateTax.excessCredit > 0 && (
+                <tr className="statement-line-row"><td colSpan={2}>Excess credits carried forward (not netted off VAT)</td><td className="statement-amount">{money(data.corporateTax.excessCredit)}</td></tr>
+              )}
+
+              <tr className="statement-grand-total-row">
+                <td colSpan={2}>{data.totals.netPayableToGra >= 0 ? 'Net Payable to GRA' : 'Net Credit (carried forward)'}</td>
+                <td className="statement-amount">{money(Math.abs(data.totals.netPayableToGra))}</td>
               </tr>
             </tbody>
           </table>
@@ -137,6 +168,108 @@ function VatSummary() {
             </div>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+const EMPTY_CERT = { certificateNo: '', issuerName: '', certificateDate: '', amount: '', notes: '' };
+
+function CorporateTaxCard({ corporate, citRate, onRateChange, from, to, onChanged }) {
+  const canEdit = useActionEnabled('taxCredit.edit');
+  const canDelete = useActionEnabled('taxCredit.delete');
+  const [certs, setCerts] = useState([]);
+  const [form, setForm] = useState(EMPTY_CERT);
+  const [editingId, setEditingId] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  function loadCerts() {
+    api.get(`/tax-reports/wht-certificates?from=${from}&to=${to}`).then(({ data }) => setCerts(data.certificates)).catch(() => {});
+  }
+  useEffect(loadCerts, [from, to, corporate.whtCredits]);
+
+  function startEdit(c) {
+    setEditingId(c.id);
+    setForm({ certificateNo: c.certificate_no, issuerName: c.issuer_name || '', certificateDate: String(c.certificate_date).slice(0, 10), amount: String(Number(c.amount)), notes: c.notes || '' });
+    setOpen(true);
+  }
+
+  async function save(e) {
+    e.preventDefault();
+    setMsg('');
+    try {
+      if (editingId) await api.patch(`/tax-reports/wht-certificates/${editingId}`, form);
+      else await api.post('/tax-reports/wht-certificates', form);
+      setForm(EMPTY_CERT); setEditingId(null); setOpen(false);
+      onChanged();
+    } catch (err) {
+      setMsg(err.response?.data?.error || 'Could not save the certificate');
+    }
+  }
+
+  async function remove(c) {
+    if (!window.confirm(`Delete certificate ${c.certificate_no}? Corporate tax payable will go up by ${money(c.amount)}.`)) return;
+    try { await api.delete(`/tax-reports/wht-certificates/${c.id}`); onChanged(); }
+    catch (err) { setMsg(err.response?.data?.error || 'Could not delete the certificate'); }
+  }
+
+  return (
+    <div className="card" style={{ marginTop: 0 }}>
+      <div className="card-header">
+        <h2>Corporate tax less withholding tax credits (TCC)</h2>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
+          Corporate tax rate %
+          <input type="number" min="0" max="100" step="0.5" value={citRate} onChange={(e) => onRateChange(e.target.value)} style={{ width: 80 }} />
+        </label>
+      </div>
+      <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: -8 }}>
+        Corporate tax is the rate above applied to profit before tax from the ledger (revenue less all expenses except income tax expense). Withholding tax credit certificates collected from customers in the period are deducted. Only a positive balance is added to Net Payable to GRA; excess credits are carried forward.
+      </p>
+      <table>
+        <tbody>
+          <tr><td>Profit before tax</td><td className="statement-amount">{money(corporate.profitBeforeTax)}</td></tr>
+          <tr><td>Corporate income tax at {corporate.rate}%</td><td className="statement-amount">{money(corporate.corporateTax)}</td></tr>
+          <tr><td>Less: withholding tax credits collected</td><td className="statement-amount">({money(corporate.whtCredits)})</td></tr>
+          <tr><td><strong>Corporate tax payable after credits</strong></td><td className="statement-amount"><strong>{money(corporate.payable)}</strong></td></tr>
+        </tbody>
+      </table>
+
+      <div style={{ marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <strong>Withholding tax credit certificates ({certs.length})</strong>
+        <button className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => { setOpen(!open); setEditingId(null); setForm(EMPTY_CERT); setMsg(''); }}>{open ? 'Close' : 'Add certificate'}</button>
+      </div>
+
+      {open && (
+        <form onSubmit={save} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8, marginTop: 8 }}>
+          <input placeholder="Certificate no." value={form.certificateNo} onChange={(e) => setForm({ ...form, certificateNo: e.target.value })} required />
+          <input placeholder="Issued by (customer)" value={form.issuerName} onChange={(e) => setForm({ ...form, issuerName: e.target.value })} />
+          <input type="date" value={form.certificateDate} onChange={(e) => setForm({ ...form, certificateDate: e.target.value })} required />
+          <input type="number" min="0.01" step="0.01" placeholder="Amount" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
+          <input placeholder="Notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+          <button className="btn btn-primary" style={{ width: 'auto' }} type="submit">{editingId ? 'Save changes' : 'Record certificate'}</button>
+        </form>
+      )}
+      {msg && <p style={{ color: 'var(--color-danger, #b42318)', fontSize: 13 }}>{msg}</p>}
+
+      {certs.length > 0 && (
+        <table style={{ marginTop: 8 }}>
+          <thead><tr><th>Certificate</th><th>Issued by</th><th>Date</th><th>Amount</th><th /></tr></thead>
+          <tbody>
+            {certs.map((c) => (
+              <tr key={c.id}>
+                <td>{c.certificate_no}</td>
+                <td>{c.customer_name || c.issuer_name || '—'}</td>
+                <td>{String(c.certificate_date).slice(0, 10)}</td>
+                <td>{money(c.amount)}</td>
+                <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  {canEdit && <button className="btn btn-secondary" style={{ width: 'auto', marginRight: 6 }} onClick={() => startEdit(c)}>Edit</button>}
+                  {canDelete && <button className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => remove(c)}>Delete</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   );
