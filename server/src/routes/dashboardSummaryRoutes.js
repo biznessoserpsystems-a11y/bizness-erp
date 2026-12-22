@@ -10,4 +10,7 @@ router.use(authenticate);
 router.get('/dashboard/summary', dashboardSummary.summary);
 router.get('/dashboard/executive', dashboardExecutive.executive);
 
+// Edit & delete on/off switches (kept here so no extra mount is needed in server.js).
+router.use(require('./actionControlRoutes'));
+
 module.exports = router;

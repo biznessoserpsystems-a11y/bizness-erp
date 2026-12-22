@@ -3,18 +3,20 @@ const router = express.Router();
 const assetController = require('../controllers/assetController');
 const { authenticate } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/rbac');
+const { requireActionEnabled } = require('../services/actionControls');
 
 router.use(authenticate);
 
 router.get('/asset-categories', assetController.listCategories);
 router.post('/asset-categories', requirePermission('assets.categories.manage'), assetController.createCategory);
-router.patch('/asset-categories/:id', requirePermission('assets.categories.manage'), assetController.updateCategory);
+router.patch('/asset-categories/:id', requirePermission('assets.categories.manage'), requireActionEnabled('assetCategory.edit'), assetController.updateCategory);
 
 router.get('/fixed-assets', assetController.listAssets);
 router.get('/fixed-assets/:id', assetController.getAsset);
 router.get('/fixed-assets/:id/assignments', assetController.getAssetAssignmentHistory);
 router.post('/fixed-assets', requirePermission('assets.register.manage'), assetController.createAsset);
-router.patch('/fixed-assets/:id', requirePermission('assets.register.manage'), assetController.updateAsset);
+router.patch('/fixed-assets/:id', requirePermission('assets.register.manage'), requireActionEnabled('asset.edit'), assetController.updateAsset);
+router.delete('/fixed-assets/:id', requirePermission('assets.register.manage'), requireActionEnabled('asset.delete'), assetController.deleteAsset);
 router.post('/fixed-assets/:id/post-to-ledger', requirePermission('assets.register.manage'), assetController.postAssetToLedger);
 
 router.post('/fixed-assets/depreciation-run', requirePermission('assets.depreciation.run'), assetController.runDepreciationBatch);
