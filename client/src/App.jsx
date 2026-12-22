@@ -20,6 +20,7 @@ import AuditLogs from './pages/AuditLogs';
 import BackupRestore from './pages/BackupRestore';
 import AccessControl from './pages/AccessControl';
 import ThemeSettings from './pages/ThemeSettings';
+import EditDeleteSettings from './pages/EditDeleteSettings';
 import Products from './pages/Products';
 import Catalog from './pages/Catalog';
 import InventoryWarehouses from './pages/InventoryWarehouses';
@@ -176,6 +177,10 @@ export default function App() {
       <Route
         path="/settings/petty-cash"
         element={<ProtectedRoute requirePermission="accounting.petty_cash.settings"><PettyCashSettings /></ProtectedRoute>}
+      />
+      <Route
+        path="/settings/edit-delete"
+        element={<ProtectedRoute requirePermission="system.access_control.manage"><EditDeleteSettings /></ProtectedRoute>}
       />
       <Route
         path="/settings/theme"
